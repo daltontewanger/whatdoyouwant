@@ -318,6 +318,8 @@ class PlaceActions extends StatelessWidget {
             showModalBottomSheet<void>(
               context: context,
               showDragHandle: true,
+              isScrollControlled: true,
+              useSafeArea: true,
               builder: (context) => _DirectionsChoice(links: links),
             );
           }),
@@ -376,36 +378,39 @@ class _DirectionsChoice extends StatelessWidget {
         (links.deviceMaps, "Your phone's maps app", null),
     ];
     return SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
-            child: Text(
-              'Get directions with',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-          ),
-          for (final (url, label, note) in choices)
-            if (url != null)
-              _link(
-                url,
-                (follow) => ListTile(
-                  leading: const Icon(Icons.directions),
-                  title: Text(label),
-                  subtitle: note == null ? null : Text(note),
-                  onTap:
-                      follow == null
-                          ? null
-                          : () {
-                            follow();
-                            Navigator.pop(context);
-                          },
-                ),
+      // Scrolls when big text makes the choices taller than the sheet.
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+              child: Text(
+                'Get directions with',
+                style: Theme.of(context).textTheme.titleMedium,
               ),
-          const SizedBox(height: 8),
-        ],
+            ),
+            for (final (url, label, note) in choices)
+              if (url != null)
+                _link(
+                  url,
+                  (follow) => ListTile(
+                    leading: const Icon(Icons.directions),
+                    title: Text(label),
+                    subtitle: note == null ? null : Text(note),
+                    onTap:
+                        follow == null
+                            ? null
+                            : () {
+                              follow();
+                              Navigator.pop(context);
+                            },
+                  ),
+                ),
+            const SizedBox(height: 8),
+          ],
+        ),
       ),
     );
   }

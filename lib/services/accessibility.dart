@@ -132,7 +132,9 @@ bool votesWithoutTimer(BuildContext context) =>
     assistiveTechOn(context);
 
 /// Applies the chosen text size on top of the device's own, below every
-/// screen of the app.
+/// screen of the app. Big text such as titles grows less than body text, the
+/// way phones scale large fonts, so a title doesn't crowd out what someone
+/// turned the text up to read.
 class AppTextSize extends StatelessWidget {
   const AppTextSize({super.key, required this.settings, required this.child});
 
@@ -142,34 +144,63 @@ class AppTextSize extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final settings = this.settings;
-    if (settings == null) return child;
+    if (settings == null) return _scaled(context, 1, child);
     return ListenableBuilder(
       listenable: settings,
-      builder: (context, child) {
-        final media = MediaQuery.of(context);
-        if (settings.textSize == AccessibilitySettings.minTextSize) {
-          return child!;
-        }
-        return MediaQuery(
-          data: media.copyWith(
-            textScaler: _Times(media.textScaler, settings.textSize),
-          ),
-          child: child!,
-        );
-      },
+      builder: (context, child) => _scaled(context, settings.textSize, child!),
       child: child,
     );
   }
+
+  static Widget _scaled(BuildContext context, double factor, Widget child) {
+    final media = MediaQuery.of(context);
+    final scaler = GentleTextScaler(media.textScaler, factor);
+    if (scaler.scale(gentleFrom * 4) == gentleFrom * 4 &&
+        scaler.scale(gentleFrom) == gentleFrom) {
+      return child;
+    }
+    return MediaQuery(data: media.copyWith(textScaler: scaler), child: child);
+  }
 }
 
-class _Times extends TextScaler {
-  const _Times(this.device, this.factor);
+/// Text up to this size grows by the full text size.
+const gentleFrom = 16.0;
+
+/// Text this size and bigger grows by [gentlest] of the full amount.
+const gentleTo = 34.0;
+const gentlest = 0.4;
+
+/// The device's text size times the app's own, with text bigger than
+/// [gentleFrom] growing less, down to [gentlest] of the growth at [gentleTo].
+/// A device that already eases big text (newer Android) keeps its own curve,
+/// and only the app's part is eased on top.
+class GentleTextScaler extends TextScaler {
+  const GentleTextScaler(this.device, this.factor);
 
   final TextScaler device;
   final double factor;
 
+  static double _ease(double fontSize, double growBy) {
+    if (growBy <= 1) return growBy;
+    final big = ((fontSize - gentleFrom) / (gentleTo - gentleFrom)).clamp(
+      0.0,
+      1.0,
+    );
+    return 1 + (growBy - 1) * (1 - (1 - gentlest) * big);
+  }
+
+  bool get _deviceIsLinear =>
+      (device.scale(gentleTo) / gentleTo - device.scale(10) / 10).abs() < 1e-6;
+
   @override
-  double scale(double fontSize) => device.scale(fontSize) * factor;
+  double scale(double fontSize) {
+    if (fontSize <= 0) return device.scale(fontSize) * factor;
+    if (_deviceIsLinear) {
+      return fontSize *
+          _ease(fontSize, device.scale(fontSize) / fontSize * factor);
+    }
+    return device.scale(fontSize) * _ease(fontSize, factor);
+  }
 
   @override
   // ignore: deprecated_member_use
@@ -177,7 +208,9 @@ class _Times extends TextScaler {
 
   @override
   bool operator ==(Object other) =>
-      other is _Times && other.device == device && other.factor == factor;
+      other is GentleTextScaler &&
+      other.device == device &&
+      other.factor == factor;
 
   @override
   int get hashCode => Object.hash(device, factor);

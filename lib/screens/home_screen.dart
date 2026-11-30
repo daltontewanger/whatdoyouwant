@@ -19,6 +19,7 @@ import 'bubble_icons.dart';
 import 'demo_screen.dart';
 import 'home_banner.dart';
 import 'intro_screen.dart';
+import 'button_pair.dart';
 import 'step_card.dart';
 import '../themes/main_theme.dart';
 import '../services/usage_counts.dart';
@@ -474,38 +475,31 @@ class HomeScreenState extends State<HomeScreen>
                         ),
                       ),
                       if (_activeRoom != null) _activeRoomBanner(theme),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: ElevatedButton(
-                              onPressed:
-                                  _isLoading ? null : () => _createRoom(),
-                              child: const Text(
-                                'Create Room',
-                                style: TextStyle(fontSize: 16),
-                              ),
-                            ),
+                      ButtonPair(
+                        labels: const ['Create Room', 'Join Room'],
+                        first: ElevatedButton(
+                          onPressed: _isLoading ? null : () => _createRoom(),
+                          child: const Text(
+                            'Create Room',
+                            style: TextStyle(fontSize: 16),
                           ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: ElevatedButton(
-                              onPressed: _isLoading ? null : _joinRoom,
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: theme.colorScheme.surface,
-                                foregroundColor: theme.colorScheme.primary,
-                                side: BorderSide(
-                                  color: theme.colorScheme.primary,
-                                  width: 2,
-                                ),
-                                elevation: 0,
-                              ),
-                              child: const Text(
-                                'Join Room',
-                                style: TextStyle(fontSize: 16),
-                              ),
+                        ),
+                        second: ElevatedButton(
+                          onPressed: _isLoading ? null : _joinRoom,
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: theme.colorScheme.surface,
+                            foregroundColor: theme.colorScheme.primary,
+                            side: BorderSide(
+                              color: theme.colorScheme.primary,
+                              width: 2,
                             ),
+                            elevation: 0,
                           ),
-                        ],
+                          child: const Text(
+                            'Join Room',
+                            style: TextStyle(fontSize: 16),
+                          ),
+                        ),
                       ),
                       // The buttons come first so regulars can get going;
                       // the steps below are there for first-timers.

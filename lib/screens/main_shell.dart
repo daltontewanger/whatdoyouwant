@@ -28,6 +28,7 @@ class _MainShellState extends State<MainShell> {
       showDragHandle: true,
       backgroundColor: const Color(0xFFFFFAF0),
       isScrollControlled: true,
+      useSafeArea: true,
       builder: (context) => const _Menu(),
     );
     final home = _home.currentState;
@@ -285,10 +286,23 @@ class _Menu extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 16),
-            for (final (step, choice) in entries) ...[
-              StepCard(step: step, onTap: () => Navigator.pop(context, choice)),
-              const SizedBox(height: 12),
-            ],
+            // Scrolls once big text makes the choices taller than the sheet.
+            Flexible(
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final (step, choice) in entries) ...[
+                      StepCard(
+                        step: step,
+                        onTap: () => Navigator.pop(context, choice),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                  ],
+                ),
+              ),
+            ),
           ],
         ),
       ),
