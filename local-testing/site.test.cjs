@@ -56,6 +56,37 @@ test('the site policy blocks framing and inline scripts', () => {
   }
 });
 
+test("the app's policy is enforced and allows no inline or eval'd scripts", () => {
+  for (const file of ['firebase.production.json', 'firebase.staging.json']) {
+    const config = JSON.parse(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'));
+    const rule = config.hosting.headers.find(rule => rule.source === '/app{,/**}');
+    assert.ok(!rule.headers.some(header => header.key === 'Content-Security-Policy-Report-Only'), file);
+    const policy = rule.headers.find(header => header.key === 'Content-Security-Policy').value;
+    const scripts = policy.match(/script-src ([^;]+)/)[1].split(' ');
+    assert.ok(!scripts.includes("'unsafe-inline'") && !scripts.includes("'unsafe-eval'"), `${file}: ${policy}`);
+    // Flutter's engine compiles WebAssembly, which is all this allows.
+    assert.ok(scripts.includes("'wasm-unsafe-eval'"), file);
+    for (const directive of ["frame-ancestors 'none'", "object-src 'none'", "base-uri 'self'", "form-action 'none'"]) {
+      assert.ok(policy.includes(directive), `${file}: ${directive}`);
+    }
+  }
+});
+
+test('the app page loads Firebase from a file, never an inline script', () => {
+  const html = fs.readFileSync(path.join(__dirname, '../web/index.html'), 'utf8');
+  for (const script of html.match(/<script[^>]*>/g)) assert.match(script, / src="[^"/:]+\.js"/, script);
+  assert.match(html, /<script type="module" src="firebase_sdk\.js">/);
+  // firebase_sdk.js starts the app once Firebase is in place.
+  assert.doesNotMatch(html, /<script[^>]*flutter_bootstrap/);
+  const loader = fs.readFileSync(path.join(__dirname, '../web/firebase_sdk.js'), 'utf8');
+  for (const name of ['firebase_core', 'firebase_auth', 'firebase_app_check', 'firebase_firestore', 'firebase_functions']) {
+    assert.ok(loader.includes(`window.${name} =`), name);
+  }
+  assert.match(loader, /loader\.src = 'flutter_bootstrap\.js'/);
+  const build = fs.readFileSync(path.join(__dirname, '../scripts/build-hosting.mjs'), 'utf8');
+  assert.match(build, /supportedFirebaseJsSdkVersion/);
+});
+
 test("the web app's files revalidate, so a new release never mixes with cached ones", () => {
   // Flutter keeps the same names across releases (the icon font is trimmed to
   // the icons in use), so a cached copy can be missing a new release's glyphs.

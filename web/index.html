@@ -105,7 +105,8 @@
   </div>
   <script src="text_size.js"></script>
   <script src="startup.js"></script>
-  <script src="flutter_bootstrap.js" async></script>
+  <!-- Loads Firebase, then starts the app (flutter_bootstrap.js). -->
+  <script type="module" src="firebase_sdk.js"></script>
 </body>
 
 </html>
