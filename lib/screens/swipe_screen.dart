@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -267,6 +268,150 @@ class SwipeScreenState extends State<SwipeScreen> {
     return 380 + chips + 150 * growth.clamp(0.0, 2.0);
   }
 
+  double _textHeight(
+    String text,
+    TextStyle style,
+    double width,
+    TextScaler scaler, {
+    int? maxLines,
+  }) {
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: style),
+      textScaler: scaler,
+      textDirection: TextDirection.ltr,
+      maxLines: maxLines,
+    )..layout(maxWidth: math.max(width, 1));
+    final height = painter.height;
+    painter.dispose();
+    return height;
+  }
+
+  // The least height a card can have with its text still fitting: the
+  // tallest of the deck's cards, measured at this text size.
+  double _cardNeed(BuildContext context, double width) {
+    final theme = Theme.of(context);
+    final scaler = MediaQuery.textScalerOf(context);
+    // Inside the swiper's padding, the card's margin and its own padding.
+    final inner = width - 40 - 16 - 56;
+    // Room under the text for Never and Favorite, when cards can offer them.
+    final marks =
+        _places == null ? 28.0 : math.max(56.0, scaler.scale(16) * 1.4 + 24);
+    var tallest = 0.0;
+    for (final restaurant in swipeOptions) {
+      if (!restaurant.votable) continue;
+      final chips =
+          restaurant.foodLabels.isNotEmpty ? 2 * scaler.scale(18) + 38 : 0.0;
+      final name = _textHeight(
+        restaurant.name,
+        theme.textTheme.headlineMedium!.copyWith(
+          fontWeight: FontWeight.w900,
+          fontSize: 26,
+        ),
+        inner,
+        scaler,
+        maxLines: 2,
+      );
+      final address = _textHeight(
+        restaurant.address,
+        theme.textTheme.bodyLarge!,
+        inner,
+        scaler,
+        maxLines: 2,
+      );
+      final last =
+          restaurant.userEntered
+              ? _textHeight(
+                restaurant.note ?? '',
+                theme.textTheme.bodyMedium!,
+                inner,
+                scaler,
+                maxLines: 2,
+              )
+              : _textHeight(
+                'Distance: ${distanceText(restaurant.distance, RoomBackendScope.distanceUnitOf(context))}',
+                theme.textTheme.bodyMedium!,
+                inner,
+                scaler,
+              );
+      tallest = math.max(
+        tallest,
+        28 + marks + chips + name + 16 + address + 16 + last,
+      );
+    }
+    // The swiper's own padding and the card's margin, and a little spare.
+    return tallest + 31 + 24 + 8;
+  }
+
+  // How tall the card can be and whether the gaps around it tighten, so the
+  // card, the timer and both vote buttons fit on the screen together. The
+  // card keeps its usual size whenever there is room for it. With big text
+  // or a short screen it first gives up its spare space, then the gaps and
+  // the title shrink, and the page only scrolls if even its text can't fit.
+  // The title gives up a little size too when space is tight.
+  static double _titleSize(bool tight) => tight ? 28 : 34;
+
+  ({double card, bool tight}) _fit(
+    BuildContext context,
+    Size screen,
+    bool untimed,
+  ) {
+    final theme = Theme.of(context);
+    final scaler = MediaQuery.textScalerOf(context);
+    final width = math.min(screen.width, 420.0) - 40;
+    double title(bool tight) => _textHeight(
+      'Decide what you want',
+      theme.textTheme.headlineMedium!.copyWith(
+        fontWeight: FontWeight.w900,
+        fontSize: _titleSize(tight),
+      ),
+      width,
+      scaler,
+    );
+    final helpLabel = _textHeight(
+      'What am I supposed to do?',
+      theme.textTheme.labelLarge!.merge(
+        theme.textButtonTheme.style?.textStyle?.resolve({}),
+      ),
+      width - 24 - 24 - 42,
+      scaler,
+    );
+    final help = math.max(40.0, helpLabel + 12);
+    final count = _textHeight(
+      'Option 10 of 10',
+      theme.textTheme.bodyMedium!.copyWith(fontWeight: FontWeight.w600),
+      width,
+      scaler,
+    );
+    final timer =
+        untimed
+            ? _textHeight(
+              'No timer',
+              theme.textTheme.titleMedium!,
+              width,
+              scaler,
+            )
+            : _textHeight(
+                  '15',
+                  theme.textTheme.headlineMedium!.copyWith(fontSize: 38),
+                  width,
+                  scaler,
+                ) +
+                16;
+    final votes = math.max(64.0, timer);
+    double rest(bool tight) {
+      final gaps = tight ? 14 * 2 + 10 + 10 : 30 * 2 + 28 + 20;
+      return gaps + title(tight) + 4 + help + count + 2 + votes + 8 + 8 + 4;
+    }
+
+    final need = _cardNeed(context, width);
+    final preferred = math.max(need, _cardHeight(context));
+    final roomAsUsual = screen.height - rest(false);
+    if (roomAsUsual >= preferred) return (card: preferred, tight: false);
+    if (roomAsUsual >= need) return (card: roomAsUsual, tight: false);
+    final room = screen.height - rest(true);
+    return (card: math.max(need, math.min(preferred, room)), tight: true);
+  }
+
   List<Widget> get _cardWidgets {
     return swipeOptions.indexed.map((entry) {
       final (index, restaurant) = entry;
@@ -404,6 +549,7 @@ class SwipeScreenState extends State<SwipeScreen> {
           child: LayoutBuilder(
             builder: (context, constraints) {
               const maxCardWidth = 420.0;
+              final fit = _fit(context, constraints.biggest, untimed);
               return Center(
                 child: ConstrainedBox(
                   constraints: BoxConstraints(
@@ -411,8 +557,8 @@ class SwipeScreenState extends State<SwipeScreen> {
                     minHeight: constraints.maxHeight,
                   ),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      vertical: 30,
+                    padding: EdgeInsets.symmetric(
+                      vertical: fit.tight ? 14 : 30,
                       horizontal: 20,
                     ),
                     decoration: BoxDecoration(
@@ -445,7 +591,7 @@ class SwipeScreenState extends State<SwipeScreen> {
                                     style: theme.textTheme.headlineMedium!
                                         .copyWith(
                                           fontWeight: FontWeight.w900,
-                                          fontSize: 34,
+                                          fontSize: _titleSize(fit.tight),
                                           shadows: const [
                                             Shadow(
                                               color: Colors.black12,
@@ -472,7 +618,7 @@ class SwipeScreenState extends State<SwipeScreen> {
                                       children: [
                                         // Sits with the card it counts, not
                                         // with the help above.
-                                        const SizedBox(height: 28),
+                                        SizedBox(height: fit.tight ? 10 : 28),
                                         Text(
                                           'Option ${(_placesBefore(_currentIndex) + 1).clamp(1, _placeCount)} of $_placeCount',
                                           style: theme.textTheme.bodyMedium!
@@ -487,7 +633,7 @@ class SwipeScreenState extends State<SwipeScreen> {
                                         // and sits at the left edge.
                                         SizedBox(
                                           width: double.infinity,
-                                          height: _cardHeight(context),
+                                          height: fit.card,
                                           child: CardSwiper(
                                             controller: _cardSwiperController,
                                             cardsCount: _cardWidgets.length,
@@ -534,8 +680,8 @@ class SwipeScreenState extends State<SwipeScreen> {
 
                                   if (!finishedDeck && _onNotice)
                                     Padding(
-                                      padding: const EdgeInsets.only(
-                                        top: 20,
+                                      padding: EdgeInsets.only(
+                                        top: fit.tight ? 10 : 20,
                                         bottom: 8,
                                       ),
                                       child: ElevatedButton(
@@ -548,8 +694,8 @@ class SwipeScreenState extends State<SwipeScreen> {
                                     )
                                   else if (!finishedDeck)
                                     Padding(
-                                      padding: const EdgeInsets.only(
-                                        top: 20,
+                                      padding: EdgeInsets.only(
+                                        top: fit.tight ? 10 : 20,
                                         bottom: 8,
                                       ),
                                       // Small thumbs either side of the countdown are
