@@ -174,7 +174,10 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
     }
     expect(find.byType(ResultsScreen), findsOneWidget);
-    expect(find.text('Place details from HERE'), findsNothing);
+    expect(
+      find.text('Place details © ${DateTime.now().year} HERE'),
+      findsNothing,
+    );
     expect(find.text('Made-up places for the demo'), findsOneWidget);
     await tester.tap(find.text('Map'));
     await tester.pump();

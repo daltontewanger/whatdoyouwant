@@ -111,7 +111,10 @@ void main() {
     expect(find.text('Well, most of you wanted it'), findsOneWidget);
     expect(find.textContaining('3 of 4 liked it'), findsOneWidget);
     expect(find.text('Demo Tacos'), findsNothing, reason: 'backup is folded');
-    expect(find.text('Place details from HERE'), findsOneWidget);
+    expect(
+      find.text('Place details © ${DateTime.now().year} HERE'),
+      findsOneWidget,
+    );
     expect(find.byTooltip('Share'), findsOneWidget);
 
     await tester.tap(find.text("It's always good to have a backup plan..."));

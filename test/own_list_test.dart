@@ -255,7 +255,10 @@ void main() {
     }
     expect(seen.length, 3);
     expect(find.textContaining('Distance'), findsNothing);
-    expect(find.text('Place details from HERE'), findsNothing);
+    expect(
+      find.text('Place details © ${DateTime.now().year} HERE'),
+      findsNothing,
+    );
 
     await tester.tap(find.text("Let's go here"));
     await tester.pumpAndSettle();

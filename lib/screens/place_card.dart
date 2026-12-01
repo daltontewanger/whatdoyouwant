@@ -231,17 +231,30 @@ class PlaceShareButtons extends StatelessWidget {
   );
 }
 
-/// Credit for the listings, shown wherever place details are.
+/// Credit for the listings, shown wherever place details are. HERE's terms
+/// ask for its copyright notice on anything built from its results.
 class PlaceCredit extends StatelessWidget {
   const PlaceCredit({super.key});
 
+  static String get notice => '© ${DateTime.now().year} HERE';
+
+  static String textFor(BuildContext context) =>
+      _inDemo(context)
+          ? 'Made-up places for the demo'
+          : 'Place details $notice';
+
+  /// Just the notice, for each card while voting, or null in the demo.
+  static String? shortFor(BuildContext context) =>
+      _inDemo(context) ? null : notice;
+
+  static TextStyle styleOf(BuildContext context) =>
+      Theme.of(context).textTheme.bodySmall!.copyWith(color: inkSoft);
+
   @override
   Widget build(BuildContext context) => Text(
-    _inDemo(context)
-        ? 'Made-up places for the demo'
-        : 'Place details from HERE',
+    textFor(context),
     textAlign: TextAlign.center,
-    style: Theme.of(context).textTheme.bodySmall!.copyWith(color: inkSoft),
+    style: styleOf(context),
   );
 }
 

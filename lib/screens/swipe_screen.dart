@@ -15,6 +15,7 @@ import '../services/search_defaults.dart';
 import 'bubble_icons.dart';
 import 'what_to_expect.dart';
 import 'food_chips.dart';
+import 'place_card.dart';
 import 'place_marks.dart';
 import 'results_screen.dart';
 import '../themes/main_theme.dart';
@@ -492,6 +493,23 @@ class SwipeScreenState extends State<SwipeScreen> {
                 ],
               ),
             ),
+            // HERE's notice sits in the card's top padding, so it costs the
+            // card no height. Typed spots have nothing from HERE in them.
+            if (!restaurant.userEntered)
+              if (PlaceCredit.shortFor(context) case final notice?)
+                Positioned(
+                  top: 6,
+                  left: 48,
+                  right: 48,
+                  child: Text(
+                    notice,
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    style: PlaceCredit.styleOf(
+                      context,
+                    ).copyWith(fontSize: 11, height: 1.1),
+                  ),
+                ),
             if (favorite || never)
               Positioned(top: 8, right: 8, child: ListBadge(never: never)),
             if (canMark) ...[

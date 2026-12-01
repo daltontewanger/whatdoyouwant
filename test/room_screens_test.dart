@@ -687,6 +687,47 @@ void main() {
     },
   );
 
+  testWidgets('searched cards credit HERE; typed spots do not', (tester) async {
+    final credit = '© ${DateTime.now().year} HERE';
+    Widget swiping(List<Restaurant> restaurants) => app(
+      FakeRoomBackend(),
+      SwipeScreen(
+        key: UniqueKey(),
+        roomCode: 'ROOM-ID',
+        currentUser: AppUser(id: 'guest', name: 'Guest'),
+        radius: 1,
+        maxOptions: restaurants.length,
+        restaurants: restaurants,
+      ),
+    );
+    await tester.pumpWidget(swiping(deck));
+    await tester.pump();
+    expect(find.text(credit), findsWidgets);
+
+    await tester.pumpWidget(
+      swiping([
+        Restaurant(
+          id: 't1',
+          name: 'Our Place',
+          address: '',
+          distance: 0,
+          userEntered: true,
+        ),
+        Restaurant(
+          id: 't2',
+          name: 'Their Place',
+          address: '',
+          distance: 0,
+          userEntered: true,
+        ),
+      ]),
+    );
+    await tester.pump();
+    expect(find.text('Our Place'), findsWidgets);
+    expect(find.text(credit), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('a rejected vote is explained without the raw error', (
     tester,
   ) async {
