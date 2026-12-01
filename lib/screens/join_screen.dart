@@ -154,7 +154,7 @@ class JoinRoomScreenState extends State<JoinRoomScreen> {
                 const SizedBox(height: 8),
                 Center(
                   child: Text(
-                    'Join the deciding',
+                    'Join your friends',
                     textAlign: TextAlign.center,
                     style: theme.textTheme.headlineMedium!.copyWith(
                       fontSize: 30,
