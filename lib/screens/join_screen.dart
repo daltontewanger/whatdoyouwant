@@ -1,3 +1,4 @@
+import 'help_links.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -193,6 +194,8 @@ class JoinRoomScreenState extends State<JoinRoomScreen> {
                         child: const Text('Join'),
                       ),
                     ),
+                const SizedBox(height: 12),
+                const AgreeNote(action: 'joining'),
               ],
             ),
           ),

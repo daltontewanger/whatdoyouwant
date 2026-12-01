@@ -585,9 +585,10 @@ class _AccountScreenState extends State<AccountScreen> {
           child: const Text('Continue with Google'),
         ),
       ],
-      const SizedBox(height: 24),
-      const Text('New here?', textAlign: TextAlign.center),
-      TextButton(
+      const SizedBox(height: 12),
+      const AgreeNote(),
+      const SizedBox(height: 20),
+      OutlinedButton(
         onPressed: busy ? null : createAccount,
         child: const Text('Create an account'),
       ),

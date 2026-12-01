@@ -1,3 +1,4 @@
+import 'help_links.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -523,6 +524,8 @@ class HomeScreenState extends State<HomeScreen>
                         step: ownListStep,
                         onTap: _isLoading ? null : _ownList,
                       ),
+                      const SizedBox(height: 20),
+                      const AgreeNote(),
                     ],
                   ),
                 ),

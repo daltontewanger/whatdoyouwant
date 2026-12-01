@@ -72,8 +72,15 @@ class FakeRoomBackend implements RoomBackend {
   @override
   Uri? joinLinkFor(String joinCode) =>
       Uri.parse('https://example.test/app/join/$joinCode');
+
+  /// Site pages the app asked to open, in order.
+  final pagesOpened = <String>[];
   @override
-  Uri sitePage(String path) => Uri.parse('https://example.test$path');
+  Uri sitePage(String path) {
+    pagesOpened.add(path);
+    return Uri.parse('https://example.test$path');
+  }
+
   bool tooOld = false;
   @override
   Future<bool> updateRequired(int build) async => tooOld;
