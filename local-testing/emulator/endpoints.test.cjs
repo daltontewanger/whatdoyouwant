@@ -1030,7 +1030,7 @@ test('live search: deleting an account and making a new one with the same email 
   const carried = (await db.collection('usageCarry').get()).docs;
   assert.equal(carried.length, 1);
   const record = carried[0].data();
-  assert.deepEqual(Object.keys(record).sort(), ['expiresAt', 'used', 'weekKey']);
+  assert.deepEqual(Object.keys(record).sort(), ['expiresAt', 'since', 'used', 'weekKey']);
   assert.equal(record.used, 2);
   assert.ok(!carried[0].id.includes(email.split('@')[0]), 'only a keyed hash names the record');
   assert.ok(record.expiresAt.toMillis() - Date.now() <= 7 * 24 * 3600000, 'kept until the week resets');
@@ -1049,6 +1049,23 @@ test('live search: deleting an account and making a new one with the same email 
   // Someone else starts fresh.
   const other = (await call('liveSearchStatus', {}, await user(true, true))).data.result;
   assert.deepEqual([other.used, other.remaining], [0, 20]);
+});
+
+test('live search: re-creating an account stays inside the first account\'s new-account allowance', async () => {
+  await db.doc('config/liveSearch').set({ enabled: true, weeklyCaps: { free: 10 }, monthlyCallStop: 3500 });
+  const email = `${randomUUID()}@example.test`;
+  const first = await user(true, true, email);
+  assert.equal((await call('createQuickPick', { requestId: randomUUID(), search: SEARCH }, first)).status, 200);
+  assert.equal((await call('deleteAccount', {}, first)).status, 200);
+  const again = await user(true, true, email);
+  const status = (await call('liveSearchStatus', {}, again)).data.result;
+  assert.deepEqual([status.weeklyCap, status.used, status.remaining, status.newAccount], [3, 1, 2, true]);
+  for (let i = 0; i < 2; i++) {
+    assert.equal((await call('createQuickPick', { requestId: randomUUID(), search: SEARCH }, again)).status, 200);
+  }
+  const refused = await call('createQuickPick', { requestId: randomUUID(), search: SEARCH }, again);
+  assert.equal(refused.status, 429);
+  assert.equal(refused.data.error.details.reason, 'new-account-cap');
 });
 
 test('live search: a returning email is held to what is left of the weekly cap', async () => {

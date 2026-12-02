@@ -34,6 +34,14 @@ function createGeneration({ db, FieldValue, Timestamp, HttpsError, provider, now
   // verified email so a new account with that address carries them on.
   const carryRef = key => db.doc(`usageCarry/${key}`);
   const carriedIn = (carry, week) => (carry?.exists && carry.data().weekKey === week.key ? carry.data().used : 0);
+  // The oldest creation time among this account and the deleted ones it
+  // carries on from, so re-creating an account doesn't restart the smaller
+  // allowance new accounts get.
+  const firstCreated = (carry, week, createdAt) => {
+    const since = carriedIn(carry, week) ? carry.data().since?.toMillis?.() : null;
+    const known = [since, createdAt].filter(Number.isFinite);
+    return known.length ? Math.min(...known) : null;
+  };
   // Each provider has its own ledger, so the fake provider never spends HERE's budget.
   const monthRef = month => db.doc(`usageMonths/${provider.id}_${month}`);
   const paused = () => new HttpsError('unavailable', 'Live search is paused.', { reason: 'live-search-paused' });
@@ -74,9 +82,9 @@ function createGeneration({ db, FieldValue, Timestamp, HttpsError, provider, now
         throw paused();
       }
       const carried = carriedIn(carry, week);
-      // Someone back with a new account isn't new, so the weekly cap applies.
       const { cap, reason, resetsAt } = allowanceFor({ config: settings, data: config.data(),
-        entitlement: entitlement.data()?.entitlement ?? 'free', createdAt: carried ? null : createdAt, at, week });
+        entitlement: entitlement.data()?.entitlement ?? 'free', createdAt: firstCreated(carry, week, createdAt), at,
+        week });
       const taken = (usage.data()?.used ?? 0) + (usage.data()?.reserved ?? 0) + carried;
       if (taken >= cap) {
         log({ event: reason === 'weekly-cap' ? 'weekly_cap_reached' : 'new_account_cap_reached', cap });
@@ -280,7 +288,7 @@ function createGeneration({ db, FieldValue, Timestamp, HttpsError, provider, now
     const settings = liveSearchConfig(config.exists ? config.data() : null);
     const carried = carriedIn(carry, week);
     const { cap, resetsAt, newAccount } = allowanceFor({ config: settings, data: config.data(),
-      entitlement: entitlement.data()?.entitlement ?? 'free', createdAt: carried ? null : createdAt, at, week });
+      entitlement: entitlement.data()?.entitlement ?? 'free', createdAt: firstCreated(carry, week, createdAt), at, week });
     const used = (usage.data()?.used ?? 0) + (usage.data()?.reserved ?? 0) + carried;
     const spent = (ledger.data()?.callsReserved ?? 0) + (ledger.data()?.callsCompleted ?? 0);
     return {
@@ -298,11 +306,14 @@ function createGeneration({ db, FieldValue, Timestamp, HttpsError, provider, now
   async function carryOver(uid, carryKey) {
     if (!carryKey) return;
     const week = weekOf(now());
+    const createdAt = await createdAtOf(uid);
     await retryTransient(() => db.runTransaction(async tx => {
       const [usage, carry] = await Promise.all([tx.get(weekRef(uid, week)), tx.get(carryRef(carryKey))]);
       const own = (usage.data()?.used ?? 0) + (usage.data()?.reserved ?? 0);
       if (!own) return;
+      const since = firstCreated(carry, week, createdAt);
       tx.set(carryRef(carryKey), { weekKey: week.key, used: carriedIn(carry, week) + own,
+        ...(since === null ? {} : { since: Timestamp.fromMillis(since) }),
         expiresAt: Timestamp.fromMillis(week.resetsAt) });
     }));
   }
