@@ -78,6 +78,7 @@ class _AccountScreenState extends State<AccountScreen> {
   final email = TextEditingController();
   final password = TextEditingController();
   bool busy = false;
+  bool showPassword = false;
   String message = '';
 
   @override
@@ -258,7 +259,23 @@ class _AccountScreenState extends State<AccountScreen> {
               _DeletePrompt(needsPassword: AccountService.usesPassword(user)),
     );
     if (entered == null || !mounted) return;
-    await perform(() => accounts.deleteAccount(entered), 'Account deleted.');
+    if (!await perform(() => accounts.deleteAccount(entered), '') || !mounted) {
+      return;
+    }
+    await showDialog<void>(
+      context: context,
+      builder:
+          (context) => AlertDialog(
+            title: const Text('Account deleted'),
+            content: const Text(deletedNotice),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('OK'),
+              ),
+            ],
+          ),
+    );
   }
 
   @override
@@ -534,7 +551,7 @@ class _AccountScreenState extends State<AccountScreen> {
       TextField(
         controller: password,
         enabled: !busy,
-        obscureText: true,
+        obscureText: !showPassword,
         autocorrect: false,
         enableSuggestions: false,
         textInputAction: TextInputAction.go,
@@ -542,7 +559,13 @@ class _AccountScreenState extends State<AccountScreen> {
         onSubmitted: (_) {
           if (!busy) signIn(user);
         },
-        decoration: const InputDecoration(labelText: 'Password'),
+        decoration: InputDecoration(
+          labelText: 'Password',
+          suffixIcon: PasswordToggle(
+            shown: showPassword,
+            onPressed: () => setState(() => showPassword = !showPassword),
+          ),
+        ),
       ),
       Align(
         alignment: Alignment.centerRight,
@@ -604,6 +627,36 @@ class _AccountScreenState extends State<AccountScreen> {
   }
 }
 
+/// What deleting an account removes, said before and after.
+const deleteWarning =
+    'This permanently deletes your account and everything saved to it: your '
+    'lists, favorites and never list, nickname and settings. It also removes '
+    'your room memberships and votes, and closes rooms you host. There is no '
+    'way to recover it.';
+const deletedNotice =
+    'Your account and everything saved to it, including your lists, '
+    'favorites and never list, nickname and settings, have been permanently '
+    'deleted.';
+
+/// The eye button that shows or hides a password field's text.
+class PasswordToggle extends StatelessWidget {
+  const PasswordToggle({
+    super.key,
+    required this.shown,
+    required this.onPressed,
+  });
+
+  final bool shown;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+    tooltip: shown ? 'Hide password' : 'Show password',
+    icon: Icon(shown ? Icons.visibility_off : Icons.visibility),
+    onPressed: onPressed,
+  );
+}
+
 class _DeletePrompt extends StatefulWidget {
   final bool needsPassword;
   const _DeletePrompt({required this.needsPassword});
@@ -614,6 +667,7 @@ class _DeletePrompt extends StatefulWidget {
 
 class _DeletePromptState extends State<_DeletePrompt> {
   final password = TextEditingController();
+  bool showPassword = false;
 
   @override
   void dispose() {
@@ -628,19 +682,29 @@ class _DeletePromptState extends State<_DeletePrompt> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        const Text(deleteWarning),
+        const SizedBox(height: 12),
         Text(
           widget.needsPassword
-              ? 'This deletes the account, its room memberships and votes, and closes rooms it hosts. Enter your password to confirm.'
-              : 'This deletes the account, its room memberships and votes, and closes rooms it hosts. Google will ask you to sign in again to confirm.',
+              ? 'Enter your password to confirm.'
+              : 'Google will ask you to sign in again to confirm.',
         ),
-        if (widget.needsPassword)
+        if (widget.needsPassword) ...[
+          const SizedBox(height: 8),
           TextField(
             controller: password,
-            obscureText: true,
+            obscureText: !showPassword,
             autocorrect: false,
             enableSuggestions: false,
-            decoration: const InputDecoration(labelText: 'Password'),
+            decoration: InputDecoration(
+              labelText: 'Password',
+              suffixIcon: PasswordToggle(
+                shown: showPassword,
+                onPressed: () => setState(() => showPassword = !showPassword),
+              ),
+            ),
           ),
+        ],
       ],
     ),
     actions: [

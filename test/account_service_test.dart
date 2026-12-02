@@ -180,13 +180,43 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Delete account'));
       await tester.pumpAndSettle();
+      expect(find.text(deleteWarning), findsOneWidget);
+      expect(find.textContaining('There is no way to recover it.'), findsOne);
       await tester.enterText(find.byType(TextField), 'secret123');
+      // The password can be checked before deleting.
+      final field = find.byType(TextField);
+      expect(tester.widget<TextField>(field).obscureText, isTrue);
+      await tester.tap(find.byTooltip('Show password'));
+      await tester.pump();
+      expect(tester.widget<TextField>(field).obscureText, isFalse);
       // The dialog's own button repeats the page's "Delete account".
       await tester.tap(find.text('Delete account').last);
       await tester.pumpAndSettle();
       expect(user.calls, ['reauth', 'delete']);
-      expect(find.text('Account deleted.'), findsOneWidget);
       expect(auth.currentUser, isNull);
+      // A notice says so plainly, rather than a line under the buttons.
+      expect(find.text('Account deleted'), findsOneWidget);
+      expect(find.text(deletedNotice), findsOneWidget);
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      expect(find.text(deletedNotice), findsNothing);
+    });
+
+    testWidgets('the sign-in password can be shown and hidden', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AccountScreen(accounts: AccountService(FakeAuth(null))),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final password = find.widgetWithText(TextField, 'Password');
+      expect(tester.widget<TextField>(password).obscureText, isTrue);
+      await tester.tap(find.byTooltip('Show password'));
+      await tester.pump();
+      expect(tester.widget<TextField>(password).obscureText, isFalse);
+      await tester.tap(find.byTooltip('Hide password'));
+      await tester.pump();
+      expect(tester.widget<TextField>(password).obscureText, isTrue);
     });
   });
   test(
