@@ -8,6 +8,7 @@ const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { onMessagePublished } = require('firebase-functions/v2/pubsub');
 const { defineSecret } = require('firebase-functions/params');
+const { createHmac } = require('node:crypto');
 const logger = require('firebase-functions/logger');
 const { createMailDomainCheck } = require('./email-domain');
 const { createRoomHandlers, CALLABLES } = require('./handlers');
@@ -24,6 +25,8 @@ const PROJECTS = {
     // The billing account's free tier covers three scheduled jobs. Staging's
     // test guests can pile up, so it gives up the weekly cleanup.
     guestCleanup: false,
+    // The address these limits use matched Cloud Run's own request logs here.
+    networkLimits: 'enforce',
     // The owner's Google address, hashed; only it can read the insights.
     insightsOwners: ['cbd5778632ef765f45bc112979901a494c1ccdd31f270a1f5b09fe48103455cc'],
   },
@@ -31,8 +34,10 @@ const PROJECTS = {
     // www and the .com redirect to the main address, so only it calls the backend.
     origins: ['https://getwhatdoyouwant.app', 'https://what-do-you-want-8a404.web.app',
       'https://what-do-you-want-8a404.firebaseapp.com'],
-    maxInstances: 10,
+    // Each copy handles 80 calls at once; raise this as real use grows.
+    maxInstances: 5,
     guestCleanup: true,
+    networkLimits: 'enforce',
     insightsOwners: ['cbd5778632ef765f45bc112979901a494c1ccdd31f270a1f5b09fe48103455cc'],
   },
 };
@@ -55,8 +60,16 @@ let hereTransport;
 const provider = createHereProvider({
   transport: call => (hereTransport ??= createHereTransport({ apiKey: hereKey.value() }))(call),
 });
-// Only these callables can search, so only they can read the key.
+// Only these callables can search, so only they can read the key. They also
+// take each App Check token only once, so a token lifted from a real browser
+// can't be replayed by a script to spend searches.
 const SEARCHING = ['startRoom', 'createQuickPick'];
+// Keys the hash that carries a deleted account's weekly searches to a new
+// account with the same email, so the stored hash can't be matched against a
+// list of addresses. Only the callables that read or write that record get it.
+const usageCarryKey = defineSecret('USAGE_CARRY_KEY');
+const CARRYING = [...SEARCHING, 'liveSearchStatus', 'deleteAccount'];
+const SEARCH_OPTIONS = { secrets: [hereKey, usageCarryKey], consumeAppCheckToken: true };
 const handlers = createRoomHandlers({
   db, FieldValue, Timestamp, HttpsError, provider,
   deleteAuthUser: async uid => {
@@ -68,6 +81,9 @@ const handlers = createRoomHandlers({
   logError: entry => logger.write({ ...entry, severity: 'ERROR' }),
   canReceiveMail: createMailDomainCheck(),
   insightsOwners: settings.insightsOwners,
+  accountCreatedAt: async uid => Date.parse((await auth.getUser(uid)).metadata.creationTime),
+  networkLimits: settings.networkLimits,
+  usageCarryKey: email => createHmac('sha256', usageCarryKey.value()).update(email).digest('hex'),
 });
 
 const options = {
@@ -80,12 +96,16 @@ const options = {
   timeoutSeconds: 30,
 };
 
-// Error reports and email-domain checks are cheap and rate limited per
-// caller, so two instances bound what a burst of them can cost.
-const LIMITED = { reportClientError: 2, checkEmailDomain: 2, countEvent: 3, insightsReport: 1 };
+// The instance cap is also the ceiling on what a flood of calls can cost. Cheap
+// per-caller calls and rarely used actions get a few copies; each handles 80
+// calls at once.
+const LIMITED = { reportClientError: 2, checkEmailDomain: 2, countEvent: 3, insightsReport: 1,
+  revokeMember: 2, rotateJoinCode: 2, deleteAccount: 2, setNoTimer: 2, setNickname: 2, reportPlace: 2,
+  saveOwnList: 2, saveMyPlaces: 2 };
 for (const name of CALLABLES) {
   const settingsFor = { ...options, ...(LIMITED[name] ? { maxInstances: LIMITED[name] } : {}) };
-  exports[name] = onCall(SEARCHING.includes(name) ? { ...settingsFor, secrets: [hereKey] } : settingsFor, handlers[name]);
+  exports[name] = onCall(SEARCHING.includes(name) ? { ...settingsFor, ...SEARCH_OPTIONS }
+    : CARRYING.includes(name) ? { ...settingsFor, secrets: [usageCarryKey] } : settingsFor, handlers[name]);
 }
 
 // Weekly removal of idle guest accounts; at this size weekly is plenty. No App Check or CORS: it runs as the scoped identity, which can manage

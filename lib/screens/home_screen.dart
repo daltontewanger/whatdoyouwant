@@ -1,3 +1,4 @@
+import 'help_links.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -19,14 +20,14 @@ import 'bubble_icons.dart';
 import 'demo_screen.dart';
 import 'home_banner.dart';
 import 'intro_screen.dart';
+import 'button_pair.dart';
 import 'step_card.dart';
 import '../themes/main_theme.dart';
 import '../services/usage_counts.dart';
 import 'insights_screen.dart';
 
 class HomeScreen extends StatefulWidget {
-  final String currentUid;
-  const HomeScreen({super.key, required this.currentUid});
+  const HomeScreen({super.key});
 
   @override
   HomeScreenState createState() => HomeScreenState();
@@ -475,38 +476,31 @@ class HomeScreenState extends State<HomeScreen>
                         ),
                       ),
                       if (_activeRoom != null) _activeRoomBanner(theme),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: ElevatedButton(
-                              onPressed:
-                                  _isLoading ? null : () => _createRoom(),
-                              child: const Text(
-                                'Create Room',
-                                style: TextStyle(fontSize: 16),
-                              ),
-                            ),
+                      ButtonPair(
+                        labels: const ['Create Room', 'Join Room'],
+                        first: ElevatedButton(
+                          onPressed: _isLoading ? null : () => _createRoom(),
+                          child: const Text(
+                            'Create Room',
+                            style: TextStyle(fontSize: 16),
                           ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: ElevatedButton(
-                              onPressed: _isLoading ? null : _joinRoom,
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: theme.colorScheme.surface,
-                                foregroundColor: theme.colorScheme.primary,
-                                side: BorderSide(
-                                  color: theme.colorScheme.primary,
-                                  width: 2,
-                                ),
-                                elevation: 0,
-                              ),
-                              child: const Text(
-                                'Join Room',
-                                style: TextStyle(fontSize: 16),
-                              ),
+                        ),
+                        second: ElevatedButton(
+                          onPressed: _isLoading ? null : _joinRoom,
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: theme.colorScheme.surface,
+                            foregroundColor: theme.colorScheme.primary,
+                            side: BorderSide(
+                              color: theme.colorScheme.primary,
+                              width: 2,
                             ),
+                            elevation: 0,
                           ),
-                        ],
+                          child: const Text(
+                            'Join Room',
+                            style: TextStyle(fontSize: 16),
+                          ),
+                        ),
                       ),
                       // The buttons come first so regulars can get going;
                       // the steps below are there for first-timers.
@@ -530,6 +524,8 @@ class HomeScreenState extends State<HomeScreen>
                         step: ownListStep,
                         onTap: _isLoading ? null : _ownList,
                       ),
+                      const SizedBox(height: 20),
+                      const AgreeNote(),
                     ],
                   ),
                 ),

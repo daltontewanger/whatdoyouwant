@@ -11,12 +11,15 @@ const { createClientErrorReporter } = require('./client-errors');
 const { parseOwnList, InvalidList } = require('./own-list');
 const { parsePlaces, parseRoomLists, detailsExpireAt, withoutStaleDetails, InvalidPlaces } = require('./place-lists');
 const { createGeneration } = require('./generation');
+const { clientNetwork, createNetworkWindow, MODES } = require('./ip-limits');
 const { parseReport, reportable, InvalidReport, KINDS, REPORT_WINDOW_MS, HIDDEN_MS, FLAG_DETAILS_MS,
   REPORTS_TO_HIDE } = require('./place-reports');
 const { parseNickname, InvalidNickname, BlockedNickname } = require('./nickname');
 
 const ROOM_TTL_MS = 24 * 3600000;
 const VOTING_WINDOW_MS = 30 * 60000;
+// Calls per network per minute on one server instance, across every callable.
+const NETWORK_CALLS_PER_MINUTE = 120;
 // Provider decks are kept only as long as a vote needs them: until 30 minutes
 // after voting ends, or 15 minutes after the room closes, whichever is sooner.
 // The winner and backup are copied onto the room's results first.
@@ -26,6 +29,9 @@ const DECK_AFTER_CLOSE_MS = 15 * 60000;
 // remaining cards count as No and the room stops waiting for them. Votes the
 // app casts when a card's time runs out do not count as taking part.
 const AWAY_MS = 3 * 60000;
+// The host may finish without people who have not voted by hand for this
+// long, once they are the only ones left; the server checks it, not the app.
+const INACTIVE_MS = 60000;
 const SWEEP_BATCH = 200;
 const RECEIPT_TTL_MS = 24 * 3600000;
 // A Quick Pick and its deck last an hour: long enough to decide, short enough
@@ -55,14 +61,25 @@ function createRoomHandlers({ db, FieldValue, Timestamp, HttpsError, deleteAuthU
   // work offline; the deployed entry supplies the real DNS check.
   canReceiveMail = async () => true,
   // SHA-256 of the lowercased Google addresses that may read the insights.
-  insightsOwners = [] }) {
+  insightsOwners = [],
+  // When an account was created (ms), for the smaller allowance new accounts get.
+  accountCreatedAt = async () => null,
+  // Per-network limits: 'off', 'log' (count and log what would be refused) or 'enforce'.
+  networkLimits = 'off',
+  // Keyed hash of a normalized email, so weekly searches survive deleting an
+  // account and making a new one with the same address; null turns that off.
+  usageCarryKey = null }) {
   assertProvider(provider);
+  if (!MODES.includes(networkLimits)) throw new Error(`Unknown network limit mode: ${networkLimits}`);
   const deny = () => { throw new HttpsError('permission-denied', 'Room action unavailable.'); };
   const invalid = () => { throw new HttpsError('invalid-argument', 'Invalid request.'); };
   const expiry = ms => Timestamp.fromMillis(now() + ms);
   const reportError = createClientErrorReporter({ now, logError, invalid });
   const metrics = createMetrics({ db, FieldValue, Timestamp, now, logError });
   const owners = new Set(insightsOwners);
+  // Only a verified address ties accounts together; anyone can type an unverified one.
+  const carryKeyOf = actor => (usageCarryKey && actor.emailVerified && actor.email
+    ? usageCarryKey(actor.email.trim().toLowerCase()) : null);
 
   function identity(request) {
     if (!request.auth?.uid) throw new HttpsError('unauthenticated', 'Sign in first.');
@@ -116,7 +133,48 @@ function createRoomHandlers({ db, FieldValue, Timestamp, HttpsError, deleteAuthU
   }
 
   const generation = createGeneration({ db, FieldValue, Timestamp, HttpsError, provider, now, newSeed, log,
-    retryTransient, metrics });
+    retryTransient, metrics, accountCreatedAt });
+
+  // Every call counts against its network in memory first: free, and it stops
+  // a flood before any database work. Generous enough for a busy shared network.
+  const networkWindow = createNetworkWindow({ now, perMinute: NETWORK_CALLS_PER_MINUTE });
+  const logged = new Map();
+  // At most one log line per event and action per minute, so a flood can't flood the logs.
+  function logOnce(entry) {
+    const key = `${entry.event}:${entry.action}`;
+    const minute = Math.floor(now() / 60000);
+    if (logged.get(key) === minute) return;
+    if (logged.size > 200) logged.clear();
+    logged.set(key, minute);
+    log(entry);
+  }
+  function refuseNetwork(action, scope) {
+    if (networkLimits === 'enforce') throw new HttpsError('resource-exhausted', 'Please wait before trying again.');
+    logOnce({ event: 'network_limit_reached', action, scope, mode: networkLimits });
+  }
+  function checkNetwork(request, action) {
+    if (networkLimits === 'off') return null;
+    const { network, entries } = clientNetwork(request.rawRequest);
+    if (!network) return null;
+    // While limits only log, a short hash shows which address was used, to be
+    // compared with the platform's request logs; never the address itself.
+    if (networkLimits === 'log') {
+      logOnce({ event: 'network_seen', action, forwardedEntries: entries, networkHash: digest(network).slice(0, 12) });
+    }
+    if (!networkWindow(network)) refuseNetwork(action, 'minute');
+    return network;
+  }
+  // Stored counts for the actions worth limiting across all server instances.
+  async function limitNetwork(request, action, maximum, period) {
+    const network = request.network;
+    if (!network) return;
+    try {
+      await limit(`network:${network}`, action, maximum, period);
+    } catch (error) {
+      if (!(error instanceof HttpsError) || error.code !== 'resource-exhausted') throw error;
+      refuseNetwork(action, 'stored');
+    }
+  }
 
   // Only the owner's own Google sign-in reads the insights.
   const ownsInsights = actor => actor.provider === 'google.com' && actor.emailVerified && actor.email !== null &&
@@ -242,7 +300,21 @@ function createRoomHandlers({ db, FieldValue, Timestamp, HttpsError, deleteAuthU
 
   const unseated = membership => (membership.seat ? { [`roster.${membership.seat}`]: FieldValue.delete() } : {});
 
-  async function tally(tx, room, state) {
+  // Who is still voting, for the host's waiting screen: roster names (already
+  // shown to everyone in the room), never account IDs, and whether each person
+  // is done or has gone quiet, but not how far anyone has got; the room's
+  // votes are given only as a total. People who are done come last.
+  function progressView(state, outcome) {
+    const people = outcome.progress.map(person => {
+      const listed = person.seat ? state.roster?.[person.seat] : null;
+      return { name: listed?.name ?? null, host: person.uid === state.creator, done: person.done,
+        inactiveSeconds: Math.floor(person.inactiveMs / 1000) };
+    }).sort((a, b) => Number(a.done) - Number(b.done) || Number(b.host) - Number(a.host));
+    return { people, votesIn: outcome.progress.reduce((sum, person) => sum + person.votes, 0),
+      votesTotal: outcome.total * outcome.progress.length };
+  }
+
+  async function tally(tx, room, state, { awayAfter = AWAY_MS } = {}) {
     const [members, deck] = await Promise.all([
       tx.get(room.collection('members').where('active', '==', true)),
       state.deckId ? tx.get(deckRef(state.deckId)) : null,
@@ -251,16 +323,23 @@ function createRoomHandlers({ db, FieldValue, Timestamp, HttpsError, deleteAuthU
     const deckIds = deckData?.candidateIds ?? [];
     const likes = Object.fromEntries(deckIds.map(id => [id, 0]));
     let voters = 0;
+    let countedOut = 0;
     let complete = true;
     const stats = { ballots: 0, liked: 0, timedOut: 0 };
+    const progress = [];
     const startedAt = state.startedAt?.toMillis?.() ?? null;
+    const total = state.candidateCount ?? deckIds.length;
     for (const member of members.docs) {
       const ballots = await tx.get(room.collection('votes').doc(member.id).collection('ballot'));
       if (!ballots.empty) voters++;
       const lastByHand = Math.max(startedAt ?? 0, ...ballots.docs.filter(ballot => ballot.data().auto !== true)
         .map(ballot => ballot.data().at?.toMillis?.() ?? 0));
-      const away = startedAt !== null && now() - lastByHand >= AWAY_MS;
-      if (ballots.size < (state.candidateCount ?? deckIds.length) && !away) complete = false;
+      const away = startedAt !== null && now() - lastByHand >= awayAfter;
+      const done = ballots.size >= total;
+      if (!done && !away) complete = false;
+      if (!done && away) countedOut++;
+      progress.push({ seat: member.data().seat ?? null, uid: member.id, votes: Math.min(ballots.size, total), done,
+        inactiveMs: startedAt === null ? 0 : Math.max(0, now() - lastByHand) });
       for (const ballot of ballots.docs) {
         if (ballot.data().liked === true && ballot.id in likes) likes[ballot.id]++;
         stats.ballots++;
@@ -273,9 +352,11 @@ function createRoomHandlers({ db, FieldValue, Timestamp, HttpsError, deleteAuthU
     const card = id => resultCard(deckData?.candidates?.find(candidate => candidate.id === id));
     const winner = ranking[0] ?? null;
     const backup = ranking[1] ?? null;
-    return { complete, deck: deck?.exists ? deck : null, stats,
+    return { complete, deck: deck?.exists ? deck : null, stats, progress, total,
       winnerCandidate: deckData?.candidates?.find(candidate => candidate.id === winner) ?? null,
-      results: { likes, winner, backup, voters, winnerCard: card(winner), backupCard: card(backup) } };
+      results: { likes, winner, backup, voters, winnerCard: card(winner), backupCard: card(backup),
+        // How many stopped voting and were finished without (a count only).
+        ...(countedOut ? { countedOut } : {}) } };
   }
 
   // Closing keeps the result on the room and lets the deck go shortly after.
@@ -305,12 +386,13 @@ function createRoomHandlers({ db, FieldValue, Timestamp, HttpsError, deleteAuthU
     if (closed.win) await metrics.recordWin(closed.win);
   }
 
-  return {
+  const callables = {
     async createRoom(request) {
       const actor = identity(request);
       if (!authorize('create', actor)) deny();
       const { requestId } = input(request, { requestId: REQUEST_ID });
       await limit(actor.uid, 'create', 10, 3600000);
+      await limitNetwork(request, 'create', 30, 3600000);
       const receipt = db.doc(`_requests/${digest(`${actor.uid}:${requestId}`)}`);
       const roomId = randomBytes(12).toString('hex').toUpperCase();
       for (let attempt = 0; attempt < 3; attempt++) {
@@ -346,6 +428,7 @@ function createRoomHandlers({ db, FieldValue, Timestamp, HttpsError, deleteAuthU
       const actor = identity(request);
       // Failed attempts also count; missing, closed and revoked rooms share one response.
       await limit(actor.uid, 'join', 10, 60000);
+      await limitNetwork(request, 'join', 100, 600000);
       const { joinCode, roomId: knownRoom } = input(request, { joinCode: CODE }, { roomId: ROOM_ID });
       const joined = await db.runTransaction(async tx => {
         let roomId = knownRoom;
@@ -396,7 +479,8 @@ function createRoomHandlers({ db, FieldValue, Timestamp, HttpsError, deleteAuthU
       }
       await limit(actor.uid, 'start', 10, 60000);
       const { lists, shared } = await roomLists(roomId, use);
-      return generation.generateDeck({ uid: actor.uid, mode: 'room', targetId: roomId, search, lists,
+      return generation.generateDeck({ uid: actor.uid, carryKey: carryKeyOf(actor), mode: 'room', targetId: roomId,
+        search, lists,
         counts: { ...(use.favorites ? { roomsWithFavorites: 1 } : {}), ...(use.never ? { roomsWithNever: 1 } : {}) },
         target: {
         async check(tx) {
@@ -489,7 +573,8 @@ function createRoomHandlers({ db, FieldValue, Timestamp, HttpsError, deleteAuthU
       const places = (await placesRef(actor.uid).get()).data();
       const never = places?.useNever ? places.never.map(place => place.id) : [];
       const closed = (places?.closed ?? []).map(place => place.id);
-      return generation.generateDeck({ uid: actor.uid, mode: 'quickPick', targetId: quickPickId, search,
+      return generation.generateDeck({ uid: actor.uid, carryKey: carryKeyOf(actor), mode: 'quickPick',
+        targetId: quickPickId, search,
         lists: { never, closed }, target: {
         async check(tx) {
           const existing = await tx.get(ref);
@@ -621,7 +706,7 @@ function createRoomHandlers({ db, FieldValue, Timestamp, HttpsError, deleteAuthU
       input(request, {});
       await limit(actor.uid, 'status', 30, 60000);
       if (!authorize('create', actor)) return { eligible: false };
-      return { eligible: true, ...(await generation.allowance(actor.uid)) };
+      return { eligible: true, ...(await generation.allowance(actor.uid, carryKeyOf(actor))) };
     },
 
     // Whether this member votes without a card timer, for a screen reader or
@@ -711,7 +796,8 @@ function createRoomHandlers({ db, FieldValue, Timestamp, HttpsError, deleteAuthU
     // on every candidate or the voting window has passed, so no scheduler is needed.
     async roomResults(request) {
       const actor = identity(request);
-      const { roomId, view: look } = input(request, { roomId: ROOM_ID }, { roomId: ROOM_ID, view: /^room$/ });
+      const { roomId, view: look, finish } = input(request, { roomId: ROOM_ID }, { roomId: ROOM_ID, view: /^room$/ },
+        { roomId: ROOM_ID, finish: /^inactive$/ });
       await limit(actor.uid, 'results', 60, 60000);
       // A phone's live connection can deliver room changes late. The app then
       // asks for the room as it is now, with the deck once voting has started,
@@ -743,11 +829,15 @@ function createRoomHandlers({ db, FieldValue, Timestamp, HttpsError, deleteAuthU
         const { room, state } = await memberView(tx, roomId, actor.uid);
         if (state.status === 'closed') return { roomId, status: 'closed', results: state.results ?? null };
         if (state.status !== 'voting') return { roomId, status: state.status, results: null };
-        const outcome = await tally(tx, room, state);
+        const host = state.creator === actor.uid;
+        if (finish && !host) deny();
+        const outcome = await tally(tx, room, state, finish ? { awayAfter: INACTIVE_MS } : {});
         const ended = state.votingEndsAt && state.votingEndsAt.toMillis() <= now();
         if (!outcome.complete && !ended) {
-          return { roomId, status: 'voting', results: null, voters: outcome.results.voters };
+          return { roomId, status: 'voting', results: null, voters: outcome.results.voters,
+            ...(host ? { progress: progressView(state, outcome) } : {}) };
         }
+        if (finish) log({ event: 'finished_without_inactive' });
         closed = closeInto(tx, room, state, outcome);
         return { roomId, status: 'closed', results: outcome.results };
       });
@@ -932,6 +1022,7 @@ function createRoomHandlers({ db, FieldValue, Timestamp, HttpsError, deleteAuthU
         throw error;
       }
       await limit(actor.uid, 'reportPlace', 10, 24 * 3600000);
+      await limitNetwork(request, 'reportPlace', 30, 24 * 3600000);
       const { cardId, kind } = report;
       const entry = db.doc(`placeReports/${cardId}/byAccount/${digest(`${actor.uid}:${kind}`)}`);
       const flagRef = db.doc(`placeFlags/${cardId}`);
@@ -1023,6 +1114,8 @@ function createRoomHandlers({ db, FieldValue, Timestamp, HttpsError, deleteAuthU
           await batch.commit();
         });
       }
+      // This week's searches carry on to a new account with the same email.
+      await generation.carryOver(actor.uid, carryKeyOf(actor));
       // Receipts, weekly usage and generation leases are tied to the person
       // only through a hash of their UID.
       for (const collection of ['_requests', 'usageWeeks', 'deckGenerations']) {
@@ -1050,6 +1143,19 @@ function createRoomHandlers({ db, FieldValue, Timestamp, HttpsError, deleteAuthU
       return { deleted: true };
     },
   };
+
+  // Each callable first passes the network check; the network rides along on
+  // the request for the stored limits above. Scheduled work such as the sweep
+  // has no caller and is left as it is.
+  const guarded = { ...callables };
+  for (const name of CALLABLES) {
+    const handler = callables[name];
+    guarded[name] = async request => {
+      const network = request ? checkNetwork(request, name) : null;
+      return handler(network ? { ...request, network } : request);
+    };
+  }
+  return guarded;
 }
 
 const CALLABLES = ['createRoom', 'joinRoom', 'startRoom', 'closeRoom', 'roomResults',

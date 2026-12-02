@@ -111,14 +111,17 @@ void main() {
     expect(find.text('Well, most of you wanted it'), findsOneWidget);
     expect(find.textContaining('3 of 4 liked it'), findsOneWidget);
     expect(find.text('Demo Tacos'), findsNothing, reason: 'backup is folded');
-    expect(find.text('Place details from HERE'), findsOneWidget);
+    expect(
+      find.text('Place details © ${DateTime.now().year} HERE'),
+      findsOneWidget,
+    );
     expect(find.byTooltip('Share'), findsOneWidget);
 
     await tester.tap(find.text("It's always good to have a backup plan..."));
     // The winner fades out, then the backup grows into place.
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 600));
-    expect(find.text('Your backup plan'), findsOneWidget);
+    expect(find.text('If not that, then this'), findsOneWidget);
     expect(find.text('Demo Tacos'), findsOneWidget);
     expect(find.textContaining('2 of 4 liked it'), findsOneWidget);
     expect(find.text('Winner'), findsOneWidget);
@@ -158,7 +161,7 @@ void main() {
     expect(find.text('Demo Noodles'), findsNothing);
     await tester.tap(find.text('Close'));
     await tester.pumpAndSettle();
-    expect(find.text('Your random backup plan'), findsOneWidget);
+    expect(find.text('If not that, then this'), findsOneWidget);
     expect(find.text('Demo Noodles'), findsOneWidget);
     expect(find.textContaining('picked at random'), findsOneWidget);
     expect(find.text('Pick a random one for me'), findsNothing);
@@ -252,5 +255,24 @@ void main() {
       find.text("It's always good to have a backup plan..."),
       findsNothing,
     );
+  });
+
+  testWidgets('copy and share sit in the winner card, beside its menu', (
+    tester,
+  ) async {
+    await showResults(
+      tester,
+      RoomResults(winnerId: 'a', likes: const {'a': 3}, participants: 3),
+    );
+    final card = find.byType(PlaceCard).first;
+    expect(
+      find.descendant(of: card, matching: find.byTooltip('Share')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: card, matching: find.byTooltip('Copy')),
+      findsOneWidget,
+    );
+    expect(find.byTooltip('Share'), findsOneWidget, reason: 'only in the card');
   });
 }

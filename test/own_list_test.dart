@@ -255,7 +255,10 @@ void main() {
     }
     expect(seen.length, 3);
     expect(find.textContaining('Distance'), findsNothing);
-    expect(find.text('Place details from HERE'), findsNothing);
+    expect(
+      find.text('Place details © ${DateTime.now().year} HERE'),
+      findsNothing,
+    );
 
     await tester.tap(find.text("Let's go here"));
     await tester.pumpAndSettle();
@@ -290,7 +293,7 @@ void main() {
         backend: FakeRoomBackend(),
         accounts: AccountService(ShellAuth()),
         ownList: MemoryOwnList(),
-        child: const MaterialApp(home: MainShell(currentUid: 'guest')),
+        child: const MaterialApp(home: MainShell()),
       ),
     );
     await tester.pump();
@@ -433,7 +436,7 @@ void main() {
         accounts: AccountService(ShellAuth()),
         activeRooms: rooms,
         ownList: MemoryOwnList(),
-        child: const MaterialApp(home: MainShell(currentUid: 'guest')),
+        child: const MaterialApp(home: MainShell()),
       ),
     );
     await tester.pump();
@@ -461,7 +464,7 @@ void main() {
         backend: FakeRoomBackend(),
         accounts: AccountService(ShellAuth()),
         ownList: MemoryOwnList(),
-        child: const MaterialApp(home: MainShell(currentUid: 'guest')),
+        child: const MaterialApp(home: MainShell()),
       ),
     );
     await tester.pump();

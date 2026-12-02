@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -12,7 +13,9 @@ import '../services/accessibility.dart';
 import '../services/my_places.dart';
 import '../services/search_defaults.dart';
 import 'bubble_icons.dart';
+import 'what_to_expect.dart';
 import 'food_chips.dart';
+import 'place_card.dart';
 import 'place_marks.dart';
 import 'results_screen.dart';
 import '../themes/main_theme.dart';
@@ -57,7 +60,7 @@ class SwipeScreenState extends State<SwipeScreen> {
   late final List<Restaurant> swipeOptions;
   final CardSwiperController _cardSwiperController = CardSwiperController();
 
-  static const int swipeTimeoutSeconds = 15;
+  static const int swipeTimeoutSeconds = swipeSeconds;
 
   final List<bool> _localVotes = [];
   int _currentIndex = 0;
@@ -228,11 +231,22 @@ class SwipeScreenState extends State<SwipeScreen> {
           // stored; earlier ones cannot complete the room.
           if (finishedDeck) {
             // A failed nudge is not a failed vote; the next one retries.
-            await _backend.nudge(widget.roomCode).catchError((_) {});
+            await _backend.nudge(widget.roomCode).catchError((_) => null);
           }
         })
-        .catchError((e) {
+        .catchError((Object e) async {
           if (!mounted || _isLeaving) return;
+          // A refused vote often means the room has closed (the host
+          // finished, or time ran out) and this phone has not heard yet. If
+          // so, go straight to the result instead of voting on.
+          final closed = await _backend
+              .votingClosed(widget.roomCode)
+              .catchError((_) => false);
+          if (!mounted || _isLeaving) return;
+          if (closed) {
+            _goToResults();
+            return;
+          }
           ScaffoldMessenger.of(
             context,
           ).showSnackBar(SnackBar(content: Text(voteErrorMessage(e))));
@@ -254,6 +268,173 @@ class SwipeScreenState extends State<SwipeScreen> {
             : 0.0;
     return 380 + chips + 150 * growth.clamp(0.0, 2.0);
   }
+
+  double _textHeight(
+    String text,
+    TextStyle style,
+    double width,
+    TextScaler scaler, {
+    int? maxLines,
+  }) {
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: style),
+      textScaler: scaler,
+      textDirection: TextDirection.ltr,
+      maxLines: maxLines,
+    )..layout(maxWidth: math.max(width, 1));
+    final height = painter.height;
+    painter.dispose();
+    return height;
+  }
+
+  // The least height a card can have with its text still fitting: the
+  // tallest of the deck's cards, measured at this text size.
+  double _cardNeed(BuildContext context, double width) {
+    final theme = Theme.of(context);
+    final scaler = MediaQuery.textScalerOf(context);
+    // Inside the swiper's padding, the card's margin and its own padding.
+    final inner = width - 40 - 16 - 56;
+    // Room under the text for Never and Favorite, when cards can offer them.
+    final marks =
+        _places == null ? 28.0 : math.max(56.0, scaler.scale(16) * 1.4 + 24);
+    var tallest = 0.0;
+    for (final restaurant in swipeOptions) {
+      if (!restaurant.votable) continue;
+      final chips =
+          restaurant.foodLabels.isNotEmpty ? 2 * scaler.scale(18) + 38 : 0.0;
+      final name = _textHeight(
+        restaurant.name,
+        theme.textTheme.headlineMedium!.copyWith(
+          fontWeight: FontWeight.w900,
+          fontSize: 26,
+        ),
+        inner,
+        scaler,
+        maxLines: 2,
+      );
+      final address = _textHeight(
+        restaurant.address,
+        theme.textTheme.bodyLarge!,
+        inner,
+        scaler,
+        maxLines: 2,
+      );
+      final last =
+          restaurant.userEntered
+              ? _textHeight(
+                restaurant.note ?? '',
+                theme.textTheme.bodyMedium!,
+                inner,
+                scaler,
+                maxLines: 2,
+              )
+              : _textHeight(
+                'Distance: ${distanceText(restaurant.distance, RoomBackendScope.distanceUnitOf(context))}',
+                theme.textTheme.bodyMedium!,
+                inner,
+                scaler,
+              );
+      tallest = math.max(
+        tallest,
+        28 + marks + chips + name + 16 + address + 16 + last,
+      );
+    }
+    // The swiper's own padding and the card's margin, and a little spare.
+    return tallest + 31 + 24 + 8;
+  }
+
+  // How tall the card can be and whether the gaps around it tighten, so the
+  // card, the timer and both vote buttons fit on the screen together. The
+  // card keeps its usual size whenever there is room for it. With big text
+  // or a short screen it first gives up its spare space, then the gaps and
+  // the title shrink, and the page only scrolls if even its text can't fit.
+  // The title gives up a little size too when space is tight.
+  static double _titleSize(bool tight) => tight ? 28 : 34;
+
+  ({double card, bool tight}) _fit(
+    BuildContext context,
+    Size screen,
+    bool untimed,
+  ) {
+    final theme = Theme.of(context);
+    final scaler = MediaQuery.textScalerOf(context);
+    final width = math.min(screen.width, 420.0) - 40;
+    double title(bool tight) => _textHeight(
+      'Decide what you want',
+      theme.textTheme.headlineMedium!.copyWith(
+        fontWeight: FontWeight.w900,
+        fontSize: _titleSize(tight),
+      ),
+      width,
+      scaler,
+    );
+    final helpLabel = _textHeight(
+      'What am I supposed to do?',
+      theme.textTheme.labelLarge!.merge(
+        theme.textButtonTheme.style?.textStyle?.resolve({}),
+      ),
+      width - 24 - 24 - 42,
+      scaler,
+    );
+    final help = math.max(40.0, helpLabel + 12);
+    final count = _textHeight(
+      'Option 10 of 10',
+      theme.textTheme.bodyMedium!.copyWith(fontWeight: FontWeight.w600),
+      width,
+      scaler,
+    );
+    final timer =
+        untimed
+            ? _textHeight(
+              'No timer',
+              theme.textTheme.titleMedium!,
+              width,
+              scaler,
+            )
+            : _textHeight(
+                  '15',
+                  theme.textTheme.headlineMedium!.copyWith(fontSize: 38),
+                  width,
+                  scaler,
+                ) +
+                16;
+    final votes = math.max(64.0, timer);
+    final credit = switch (_credit(context)) {
+      final text? =>
+        4 + _textHeight(text, PlaceCredit.styleOf(context), width, scaler),
+      null => 0.0,
+    };
+    double rest(bool tight) {
+      final gaps = tight ? 14 * 2 + 10 + 10 : 30 * 2 + 28 + 20;
+      return gaps +
+          title(tight) +
+          4 +
+          help +
+          count +
+          2 +
+          votes +
+          8 +
+          credit +
+          8 +
+          4;
+    }
+
+    final need = _cardNeed(context, width);
+    final preferred = math.max(need, _cardHeight(context));
+    final roomAsUsual = screen.height - rest(false);
+    if (roomAsUsual >= preferred) return (card: preferred, tight: false);
+    if (roomAsUsual >= need) return (card: roomAsUsual, tight: false);
+    final room = screen.height - rest(true);
+    return (card: math.max(need, math.min(preferred, room)), tight: true);
+  }
+
+  // HERE's notice, once under the timer rather than on every card. Decks of
+  // typed spots and the demo's made-up places have nothing from HERE.
+  String? _credit(BuildContext context) =>
+      PlaceCredit.shortFor(context) != null &&
+              swipeOptions.any((r) => r.votable && !r.userEntered)
+          ? PlaceCredit.textFor(context)
+          : null;
 
   List<Widget> get _cardWidgets {
     return swipeOptions.indexed.map((entry) {
@@ -392,6 +573,7 @@ class SwipeScreenState extends State<SwipeScreen> {
           child: LayoutBuilder(
             builder: (context, constraints) {
               const maxCardWidth = 420.0;
+              final fit = _fit(context, constraints.biggest, untimed);
               return Center(
                 child: ConstrainedBox(
                   constraints: BoxConstraints(
@@ -399,8 +581,8 @@ class SwipeScreenState extends State<SwipeScreen> {
                     minHeight: constraints.maxHeight,
                   ),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      vertical: 30,
+                    padding: EdgeInsets.symmetric(
+                      vertical: fit.tight ? 14 : 30,
                       horizontal: 20,
                     ),
                     decoration: BoxDecoration(
@@ -428,12 +610,12 @@ class SwipeScreenState extends State<SwipeScreen> {
                                 crossAxisAlignment: CrossAxisAlignment.center,
                                 children: [
                                   Text(
-                                    'Swipe to Choose',
+                                    'Decide what you want',
                                     textAlign: TextAlign.center,
                                     style: theme.textTheme.headlineMedium!
                                         .copyWith(
                                           fontWeight: FontWeight.w900,
-                                          fontSize: 34,
+                                          fontSize: _titleSize(fit.tight),
                                           shadows: const [
                                             Shadow(
                                               color: Colors.black12,
@@ -444,73 +626,86 @@ class SwipeScreenState extends State<SwipeScreen> {
                                         ),
                                   ),
 
-                                  // Only as tall as its text: a stretchy
-                                  // block here grows with the text and pushes
-                                  // the vote buttons off short screens.
-                                  Padding(
-                                    padding: const EdgeInsets.fromLTRB(
-                                      8,
-                                      12,
-                                      8,
-                                      4,
-                                    ),
-                                    child: Text(
-                                      'Swipe right, tap the thumbs up or Favorite for a place you want\n'
-                                      'Swipe left, tap the thumbs down or Never for a place you '
-                                      "don't want\n"
-                                      '${untimed ? "No timer for you, so take your time. If you don't vote for 3 minutes, the rest count as places you don't want" : "After $swipeTimeoutSeconds seconds it will auto vote that you don't want this place"}',
-                                      textAlign: TextAlign.center,
-                                      style: theme.textTheme.bodyMedium!
-                                          .copyWith(
-                                            fontSize: 14,
-                                            color: Colors.black.withValues(
-                                              alpha: 0.7,
-                                            ),
-                                          ),
-                                    ),
+                                  // Folded by default so the cards and the
+                                  // timer show first; it opens above the
+                                  // card and pushes it down.
+                                  const Padding(
+                                    padding: EdgeInsets.only(top: 4),
+                                    child: SwipeHelp(),
                                   ),
 
                                   Expanded(
                                     flex: 3,
-                                    child: Center(
-                                      // The swiper sizes cards from these constraints; with
-                                      // a loose width every card shrinks to its own text
-                                      // and sits at the left edge.
-                                      child: SizedBox(
-                                        width: double.infinity,
-                                        height: _cardHeight(context),
-                                        child: CardSwiper(
-                                          controller: _cardSwiperController,
-                                          cardsCount: _cardWidgets.length,
-                                          // The swiper shows two stacked cards by
-                                          // default and rejects a one-card deck.
-                                          numberOfCardsDisplayed:
-                                              _cardWidgets.length < 2 ? 1 : 2,
-                                          cardBuilder: (context, index, h, v) {
-                                            if (index >= _cardWidgets.length) {
-                                              return null;
-                                            }
-                                            return _cardWidgets[index];
-                                          },
-                                          isLoop: false,
-                                          onSwipe: _handleSwipe,
-                                          onEnd: () async {
-                                            // Finished locally — navigate now (waiting screen if others not done)
-                                            if (!_navigated) _goToResults();
-                                            // Also nudge watchdog
-                                            await _backend
-                                                .nudge(widget.roomCode)
-                                                .catchError((_) {});
-                                          },
+                                    child: Column(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: [
+                                        // Sits with the card it counts, not
+                                        // with the help above.
+                                        SizedBox(height: fit.tight ? 10 : 28),
+                                        Text(
+                                          'Option ${(_placesBefore(_currentIndex) + 1).clamp(1, _placeCount)} of $_placeCount',
+                                          style: theme.textTheme.bodyMedium!
+                                              .copyWith(
+                                                color: inkSoft,
+                                                fontWeight: FontWeight.w600,
+                                              ),
                                         ),
-                                      ),
+                                        const SizedBox(height: 2),
+                                        // The swiper sizes cards from these constraints; with
+                                        // a loose width every card shrinks to its own text
+                                        // and sits at the left edge.
+                                        SizedBox(
+                                          width: double.infinity,
+                                          height: fit.card,
+                                          child: CardSwiper(
+                                            controller: _cardSwiperController,
+                                            cardsCount: _cardWidgets.length,
+                                            // The swiper shows two stacked cards by
+                                            // default and rejects a one-card deck.
+                                            numberOfCardsDisplayed:
+                                                _cardWidgets.length < 2 ? 1 : 2,
+                                            cardBuilder: (
+                                              context,
+                                              index,
+                                              h,
+                                              v,
+                                            ) {
+                                              if (index >=
+                                                  _cardWidgets.length) {
+                                                return null;
+                                              }
+                                              return _cardWidgets[index];
+                                            },
+                                            // Less room above the card than the
+                                            // default, so "Option 3 of 10" reads
+                                            // as part of it.
+                                            padding: const EdgeInsets.fromLTRB(
+                                              20,
+                                              6,
+                                              20,
+                                              25,
+                                            ),
+                                            isLoop: false,
+                                            onSwipe: _handleSwipe,
+                                            onEnd: () async {
+                                              // Finished locally — navigate now (waiting screen if others not done)
+                                              if (!_navigated) _goToResults();
+                                              // Also nudge watchdog
+                                              await _backend
+                                                  .nudge(widget.roomCode)
+                                                  .catchError((_) => null);
+                                            },
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
 
                                   if (!finishedDeck && _onNotice)
                                     Padding(
-                                      padding: const EdgeInsets.only(
-                                        top: 20,
+                                      padding: EdgeInsets.only(
+                                        top: fit.tight ? 10 : 20,
                                         bottom: 8,
                                       ),
                                       child: ElevatedButton(
@@ -523,8 +718,8 @@ class SwipeScreenState extends State<SwipeScreen> {
                                     )
                                   else if (!finishedDeck)
                                     Padding(
-                                      padding: const EdgeInsets.only(
-                                        top: 20,
+                                      padding: EdgeInsets.only(
+                                        top: fit.tight ? 10 : 20,
                                         bottom: 8,
                                       ),
                                       // Small thumbs either side of the countdown are
@@ -651,17 +846,16 @@ class SwipeScreenState extends State<SwipeScreen> {
                                       ),
                                     ),
 
-                                  Padding(
-                                    padding: const EdgeInsets.only(
-                                      bottom: 8,
-                                      top: 4,
+                                  if (_credit(context) case final credit?)
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 4),
+                                      child: Text(
+                                        credit,
+                                        textAlign: TextAlign.center,
+                                        style: PlaceCredit.styleOf(context),
+                                      ),
                                     ),
-                                    child: Text(
-                                      'Option ${(_placesBefore(_currentIndex) + 1).clamp(1, _placeCount)} of $_placeCount',
-                                      style: theme.textTheme.bodyMedium!
-                                          .copyWith(color: inkSoft),
-                                    ),
-                                  ),
+                                  const SizedBox(height: 8),
                                 ],
                               ),
                             ),

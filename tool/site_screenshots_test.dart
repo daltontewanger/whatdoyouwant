@@ -8,7 +8,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:whatdoyouwant/models/user.dart';
 import 'package:whatdoyouwant/screens/main_shell.dart';
@@ -40,18 +39,17 @@ class _ShotBackend extends DemoRoomBackend {
 }
 
 Future<void> _loadFonts() async {
-  const baloo = {
-    'Baloo2_regular': 'Baloo2-Regular.ttf',
-    'Baloo2_500': 'Baloo2-Medium.ttf',
-    'Baloo2_600': 'Baloo2-SemiBold.ttf',
-    'Baloo2_700': 'Baloo2-Bold.ttf',
-    'Baloo2_800': 'Baloo2-ExtraBold.ttf',
-  };
-  for (final MapEntry(key: family, value: file) in baloo.entries) {
-    final loader = FontLoader(family)
-      ..addFont(rootBundle.load('assets/google_fonts/$file'));
-    await loader.load();
+  final baloo = FontLoader(appFont);
+  for (final file in [
+    'Baloo2-Regular.ttf',
+    'Baloo2-Medium.ttf',
+    'Baloo2-SemiBold.ttf',
+    'Baloo2-Bold.ttf',
+    'Baloo2-ExtraBold.ttf',
+  ]) {
+    baloo.addFont(rootBundle.load('assets/fonts/$file'));
   }
+  await baloo.load();
   final material =
       '${Platform.environment['FLUTTER_ROOT']}/bin/cache/artifacts/material_fonts';
   Future<ByteData> font(String name) async =>
@@ -73,7 +71,6 @@ void main() {
     // This runs under flutter test, just outside test/ so the regular run skips it.
     // ignore: invalid_use_of_visible_for_testing_member
     SharedPreferences.setMockInitialValues({});
-    GoogleFonts.config.allowRuntimeFetching = false;
     backend = _ShotBackend();
     Directory(_out).createSync(recursive: true);
   });
@@ -154,7 +151,7 @@ void main() {
 
   testWidgets('home', (tester) async {
     await phone(tester);
-    await tester.pumpWidget(app(const MainShell(currentUid: 'guest')));
+    await tester.pumpWidget(app(const MainShell()));
     // The comic springs in on its own; let it land.
     await tester.pump(const Duration(seconds: 2));
     await save(tester, 'home');

@@ -21,15 +21,14 @@ async function request(url, body, token, method = 'POST') {
 }
 const auth = (action, body) => request(`http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:${action}?key=demo-api-key`, body);
 const call = (name, data, user) => request(`http://127.0.0.1:5001/${PROJECT}/us-central1/${name}`, { data }, user?.token);
-async function user(registered = false, verified = false) {
-  const email = `${randomUUID()}@example.test`;
+async function user(registered = false, verified = false, email = `${randomUUID()}@example.test`) {
   const password = 'fictional-test-password';
   let result = await auth('signUp', { ...(registered ? { email, password } : {}), returnSecureToken: true });
   assert.equal(result.status, 200);
   if (verified) {
     await auth('sendOobCode', { requestType: 'VERIFY_EMAIL', idToken: result.data.idToken });
     const codes = await request(`http://127.0.0.1:9099/emulator/v1/projects/${PROJECT}/oobCodes`, undefined, undefined, 'GET');
-    const code = codes.data.oobCodes.find(c => c.email === email && c.requestType === 'VERIFY_EMAIL').oobCode;
+    const code = codes.data.oobCodes.find(c => c.email === email.toLowerCase() && c.requestType === 'VERIFY_EMAIL').oobCode;
     assert.equal((await auth('update', { oobCode: code })).status, 200);
     result = await auth('signInWithPassword', { email, password, returnSecureToken: true });
   }
@@ -80,9 +79,18 @@ const deckOf = async roomId => {
   return (await db.doc(`restaurantDecks/${deckId}`).get()).data();
 };
 beforeEach(async () => {
-  const response = await fetch(`http://127.0.0.1:8080/emulator/v1/projects/${PROJECT}/databases/(default)/documents`, { method: 'DELETE' });
+  // The emulator answers 409 while a write from the previous test is still
+  // settling (a background lease or refund), so give it a moment and retry.
+  let response;
+  for (let attempt = 0; attempt < 10; attempt++) {
+    response = await fetch(`http://127.0.0.1:8080/emulator/v1/projects/${PROJECT}/databases/(default)/documents`, { method: 'DELETE' });
+    if (response.status !== 409) break;
+    await new Promise(resolve => setTimeout(resolve, 200));
+  }
   assert.equal(response.status, 200);
-  await db.doc('config/liveSearch').set({ enabled: true, weeklyCaps: { free: 20 }, monthlyCallStop: 3500 });
+  // Test accounts are minutes old; the new-account allowance has its own tests here and in quota.test.cjs.
+  await db.doc('config/liveSearch').set({ enabled: true, weeklyCaps: { free: 20 }, monthlyCallStop: 3500,
+    newAccounts: { enabled: false } });
 });
 after(() => db.terminate());
 
@@ -260,6 +268,10 @@ test('rooms: join attempts are bounded; revoked and expired memberships cannot r
   assert.equal((await reconnect(roomId, host)).status, 403);
   assert.equal((await start(roomId, host)).status, 403);
   const attacker = await user();
+  // The join limit counts in one-minute buckets; starting late in a minute would split
+  // the attempts across two buckets and the 11th would never be refused.
+  const leftInMinute = 60000 - (Date.now() % 60000);
+  if (leftInMinute < 20000) await new Promise(resolve => setTimeout(resolve, leftInMinute + 250));
   for (let i = 0; i < 10; i++) assert.equal((await join('ZZZZZZ', attacker)).status, 403);
   assert.equal((await join('ZZZZZZ', attacker)).status, 429);
   assert.equal((await call('joinRoom', { joinCode: 'O0I1L5' }, await user())).status, 400);
@@ -701,6 +713,7 @@ test('away: timer No votes do not count as taking part; 3 minutes without a tap 
   const closed = await later(3.5)('roomResults', host, { roomId });
   assert.equal(closed.status, 'closed', 'no tap for three minutes counts the guest out');
   assert.equal(closed.results.likes[D[0]], 1, 'their missing cards count as No');
+  assert.equal(closed.results.countedOut, 1);
 });
 
 test('away: a slow member still voting by hand is not cut off', async () => {
@@ -715,6 +728,48 @@ test('away: a slow member still voting by hand is not cut off', async () => {
   assert.equal((await vote(roomId, guest, D[0], true)).status, 200);
   assert.equal((await later(2)('roomResults', host, { roomId })).status, 'voting');
   assert.equal((await later(3.5)('roomResults', host, { roomId })).status, 'closed');
+});
+
+test('host waiting: the host sees who is still voting by roster name, never account IDs; others see no list', async () => {
+  const host = await user(true, true); const guest = await user();
+  const { roomId, joinCode } = await room(host);
+  assert.equal((await join(joinCode, guest)).status, 200);
+  assert.equal((await start(roomId, host)).status, 200);
+  const D = (await deckOf(roomId)).candidateIds;
+  for (const id of D) assert.equal((await vote(roomId, host, id)).status, 200);
+  assert.equal((await vote(roomId, guest, D[0], true)).status, 200);
+  assert.equal((await vote(roomId, guest, D[1], false)).status, 200);
+  const waiting = await later(1.5)('roomResults', host, { roomId });
+  assert.equal(waiting.status, 'voting');
+  assert.deepEqual(waiting.progress.people.map(({ name, host: isHost, done }) => ({ name, isHost, done })), [
+    { name: null, isHost: false, done: false },
+    { name: null, isHost: true, done: true },
+  ], 'still voting first; a guest has no name');
+  assert.deepEqual([waiting.progress.votesIn, waiting.progress.votesTotal], [D.length + 2, D.length * 2],
+    'votes only as a total');
+  assert.ok(!('votes' in waiting.progress.people[0]), 'not how far each person has got');
+  assert.ok(waiting.progress.people[0].inactiveSeconds >= 89 && waiting.progress.people[0].inactiveSeconds < 120);
+  const shown = JSON.stringify(waiting.progress);
+  assert.ok(!shown.includes(guest.uid) && !shown.includes(host.uid) && !shown.includes('uid'));
+  assert.equal((await later(1.5)('roomResults', guest, { roomId })).progress, undefined, 'only the host gets the list');
+});
+
+test('host waiting: finishing without inactive people is host-only, needs a minute without a hand vote, and closes the room', async () => {
+  const host = await user(true, true); const guest = await user();
+  const { roomId, joinCode } = await room(host);
+  assert.equal((await join(joinCode, guest)).status, 200);
+  assert.equal((await start(roomId, host)).status, 200);
+  const D = (await deckOf(roomId)).candidateIds;
+  for (const id of D) assert.equal((await vote(roomId, host, id)).status, 200);
+  assert.equal((await vote(roomId, guest, D[0], true)).status, 200);
+  const finish = { roomId, finish: 'inactive' };
+  assert.equal((await later(0.5)('roomResults', host, finish)).status, 'voting', 'half a minute is not inactive yet');
+  await assert.rejects(later(1.5)('roomResults', guest, finish), error => error.code === 'permission-denied');
+  const closed = await later(1.5)('roomResults', host, finish);
+  assert.equal(closed.status, 'closed');
+  assert.equal(closed.results.likes[D[0]], 2, 'votes already cast still count');
+  assert.equal(closed.results.countedOut, 1, 'the result says one person was finished without');
+  assert.equal((await call('roomResults', { roomId, finish: 'everyone' }, host)).status, 400);
 });
 
 test('no timer: the room learns that someone votes without one, never who', async () => {
@@ -963,4 +1018,81 @@ test('usage counts, activity records and place wins are server-only', async () =
   }
   assert.equal((await request(`${documents}/metrics`, undefined, someone.token, 'GET')).status, 403);
   assert.equal((await call('insightsReport', { from: '2026-11-01', to: '2026-11-06' }, someone)).status, 403);
+});
+
+test('live search: deleting an account and making a new one with the same email keeps this week\'s searches', async () => {
+  const email = `${randomUUID()}@example.test`;
+  const first = await user(true, true, email);
+  for (let i = 0; i < 2; i++) {
+    assert.equal((await call('createQuickPick', { requestId: randomUUID(), search: SEARCH }, first)).status, 200);
+  }
+  assert.equal((await call('deleteAccount', {}, first)).status, 200);
+  const carried = (await db.collection('usageCarry').get()).docs;
+  assert.equal(carried.length, 1);
+  const record = carried[0].data();
+  assert.deepEqual(Object.keys(record).sort(), ['expiresAt', 'since', 'used', 'weekKey']);
+  assert.equal(record.used, 2);
+  assert.ok(!carried[0].id.includes(email.split('@')[0]), 'only a keyed hash names the record');
+  assert.ok(record.expiresAt.toMillis() - Date.now() <= 7 * 24 * 3600000, 'kept until the week resets');
+
+  // A differently capitalised address is the same address.
+  const second = await user(true, true, email.toUpperCase());
+  let status = (await call('liveSearchStatus', {}, second)).data.result;
+  assert.deepEqual([status.weeklyCap, status.used, status.remaining], [20, 2, 18]);
+  assert.equal((await call('createQuickPick', { requestId: randomUUID(), search: SEARCH }, second)).status, 200);
+  assert.equal((await call('deleteAccount', {}, second)).status, 200);
+  assert.equal((await db.doc(carried[0].ref.path).get()).data().used, 3, 'a second re-creation adds on');
+
+  const third = await user(true, true, email);
+  status = (await call('liveSearchStatus', {}, third)).data.result;
+  assert.deepEqual([status.used, status.remaining], [3, 17]);
+  // Someone else starts fresh.
+  const other = (await call('liveSearchStatus', {}, await user(true, true))).data.result;
+  assert.deepEqual([other.used, other.remaining], [0, 20]);
+});
+
+test('live search: re-creating an account stays inside the first account\'s new-account allowance', async () => {
+  await db.doc('config/liveSearch').set({ enabled: true, weeklyCaps: { free: 10 }, monthlyCallStop: 3500 });
+  const email = `${randomUUID()}@example.test`;
+  const first = await user(true, true, email);
+  assert.equal((await call('createQuickPick', { requestId: randomUUID(), search: SEARCH }, first)).status, 200);
+  assert.equal((await call('deleteAccount', {}, first)).status, 200);
+  const again = await user(true, true, email);
+  const status = (await call('liveSearchStatus', {}, again)).data.result;
+  assert.deepEqual([status.weeklyCap, status.used, status.remaining, status.newAccount], [3, 1, 2, true]);
+  for (let i = 0; i < 2; i++) {
+    assert.equal((await call('createQuickPick', { requestId: randomUUID(), search: SEARCH }, again)).status, 200);
+  }
+  const refused = await call('createQuickPick', { requestId: randomUUID(), search: SEARCH }, again);
+  assert.equal(refused.status, 429);
+  assert.equal(refused.data.error.details.reason, 'new-account-cap');
+});
+
+test('live search: a returning email is held to what is left of the weekly cap', async () => {
+  await db.doc('config/liveSearch').set({ enabled: true, weeklyCaps: { free: 3 }, monthlyCallStop: 3500,
+    newAccounts: { enabled: false } });
+  const email = `${randomUUID()}@example.test`;
+  const first = await user(true, true, email);
+  for (let i = 0; i < 3; i++) {
+    assert.equal((await call('createQuickPick', { requestId: randomUUID(), search: SEARCH }, first)).status, 200);
+  }
+  assert.equal((await call('deleteAccount', {}, first)).status, 200);
+  const again = await user(true, true, email);
+  const refused = await call('createQuickPick', { requestId: randomUUID(), search: SEARCH }, again);
+  assert.equal(refused.status, 429);
+  assert.equal(refused.data.error.details.reason, 'weekly-cap');
+});
+
+test('live search: a just-created account gets the new-account allowance, read from Auth', async () => {
+  await db.doc('config/liveSearch').set({ enabled: true, weeklyCaps: { free: 10 }, monthlyCallStop: 3500 });
+  const host = await user(true, true);
+  const status = (await call('liveSearchStatus', {}, host)).data.result;
+  assert.deepEqual([status.weeklyCap, status.remaining, status.newAccount], [3, 3, true]);
+  for (let i = 0; i < 3; i++) {
+    assert.equal((await call('createQuickPick', { requestId: randomUUID(), search: SEARCH }, host)).status, 200);
+  }
+  const refused = await call('createQuickPick', { requestId: randomUUID(), search: SEARCH }, host);
+  assert.equal(refused.status, 429);
+  assert.equal(refused.data.error.details.reason, 'new-account-cap');
+  assert.ok(Date.parse(refused.data.error.details.resetsAt) > Date.now() + 23 * 3600000);
 });

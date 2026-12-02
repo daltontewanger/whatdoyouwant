@@ -1,3 +1,4 @@
+import 'help_links.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import '../services/room_backend.dart';
@@ -190,6 +191,9 @@ class _CreateAccountScreenState extends State<CreateAccountScreen> {
                   onPressed: busy ? null : create,
                   child: const Text('Create account'),
                 ),
+                const SizedBox(height: 8),
+                const AgreeNote(action: 'creating an account'),
+                const SizedBox(height: 8),
                 TextButton(
                   onPressed: busy ? null : () => Navigator.pop(context, false),
                   child: const Text('I already have an account'),

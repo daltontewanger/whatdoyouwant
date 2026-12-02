@@ -1,5 +1,6 @@
 {
   "name": "rooms",
+  "version": "1.0.0",
   "description": "Room callables for the staging backend",
   "engines": {
     "node": "22"

@@ -99,6 +99,37 @@ class RoomPerson {
   bool get guest => name == null;
 }
 
+/// One person on the host's waiting screen: their room name (none for a
+/// guest), whether they are done, and how long since they last voted by hand.
+/// How far each person has got is not shared.
+class VoterProgress {
+  const VoterProgress({
+    this.name,
+    this.host = false,
+    required this.done,
+    required this.inactive,
+  });
+
+  final String? name;
+  final bool host;
+  final bool done;
+  final Duration inactive;
+}
+
+/// What the host sees while waiting: who is still voting, and the room's
+/// votes as a total.
+class HostProgress {
+  const HostProgress({
+    required this.people,
+    required this.votesIn,
+    required this.votesTotal,
+  });
+
+  final List<VoterProgress> people;
+  final int votesIn;
+  final int votesTotal;
+}
+
 class RoomResults {
   const RoomResults({
     required this.winnerId,
@@ -108,6 +139,7 @@ class RoomResults {
     this.winnerVotes,
     this.winnerCard,
     this.backupCard,
+    this.countedOut = 0,
   });
 
   final String? winnerId;
@@ -121,6 +153,9 @@ class RoomResults {
   /// The winner and backup as the room keeps them once its deck is gone.
   final Restaurant? winnerCard;
   final Restaurant? backupCard;
+
+  /// People who stopped voting and were finished without.
+  final int countedOut;
 
   int get winnerLikes => winnerVotes ?? likes[winnerId] ?? 0;
 }
@@ -218,8 +253,17 @@ abstract class RoomBackend {
   /// finding the device location. Never prompts the person.
   Future<void> prepareStart();
 
-  /// Lets the backend settle stragglers or close a finished room.
-  Future<void> nudge(String roomId);
+  /// Lets the backend settle stragglers or close a finished room. For the
+  /// host of a room still voting, returns who is still voting.
+  Future<HostProgress?> nudge(String roomId);
+
+  /// Whether voting in this room has ended, asked of the server directly for
+  /// when the live connection may be behind.
+  Future<bool> votingClosed(String roomId);
+
+  /// Host only: finishes the vote without people who have stopped voting,
+  /// once they are the only ones left. The server decides who that is.
+  Future<void> finishWithoutInactive(String roomId);
 
   /// Whether the backend no longer serves this build of the app.
   Future<bool> updateRequired(int build);

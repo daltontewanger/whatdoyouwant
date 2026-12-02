@@ -88,7 +88,7 @@ void main() {
       RoomBackendScope(
         backend: FakeRoomBackend(),
         accounts: AccountService(ShellAuth()),
-        child: const MaterialApp(home: MainShell(currentUid: 'guest')),
+        child: const MaterialApp(home: MainShell()),
       ),
     );
     await tester.pump();
@@ -179,7 +179,7 @@ void main() {
         ),
       ),
     );
-    expect(find.text('Join a Room'), findsOneWidget);
+    expect(find.text('Join your friends'), findsOneWidget);
     await tester.tap(find.widgetWithText(ElevatedButton, 'Join'));
     await tester.pump();
     expect(find.text('Please enter a room code.'), findsOneWidget);
@@ -568,6 +568,17 @@ void main() {
           ),
           'Live restaurant search is paused for now.',
         ),
+        (
+          LiveSearchAllowance(
+            weeklyCap: 3,
+            used: 3,
+            remaining: 0,
+            resetsAt: DateTime.utc(2026, 11, 13, 12),
+            paused: false,
+            newAccount: true,
+          ),
+          'New accounts start with 3 live searches. More arrive',
+        ),
       ]) {
         backend.allowance = allowance;
         await tester.pumpWidget(const SizedBox());
@@ -676,6 +687,53 @@ void main() {
     },
   );
 
+  testWidgets('a searched deck credits HERE once under the timer; typed '
+      'spots do not', (tester) async {
+    final credit = 'Place details © ${DateTime.now().year} HERE';
+    Widget swiping(List<Restaurant> restaurants) => app(
+      FakeRoomBackend(),
+      SwipeScreen(
+        key: UniqueKey(),
+        roomCode: 'ROOM-ID',
+        currentUser: AppUser(id: 'guest', name: 'Guest'),
+        radius: 1,
+        maxOptions: restaurants.length,
+        restaurants: restaurants,
+      ),
+    );
+    await tester.pumpWidget(swiping(deck));
+    await tester.pump();
+    expect(find.text(credit), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text(credit)).dy,
+      greaterThan(tester.getBottomLeft(find.byTooltip('Vote Yes')).dy - 1),
+      reason: 'under the timer and vote buttons, not on the cards',
+    );
+
+    await tester.pumpWidget(
+      swiping([
+        Restaurant(
+          id: 't1',
+          name: 'Our Place',
+          address: '',
+          distance: 0,
+          userEntered: true,
+        ),
+        Restaurant(
+          id: 't2',
+          name: 'Their Place',
+          address: '',
+          distance: 0,
+          userEntered: true,
+        ),
+      ]),
+    );
+    await tester.pump();
+    expect(find.text('Our Place'), findsWidgets);
+    expect(find.text(credit), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('a rejected vote is explained without the raw error', (
     tester,
   ) async {
@@ -717,6 +775,43 @@ void main() {
     expect(find.textContaining('insufficient permissions'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets(
+    'a vote refused because the room just closed goes straight to the result',
+    (tester) async {
+      final backend =
+          FakeRoomBackend()
+            ..closed = true
+            ..voteError = FirebaseException(
+              plugin: 'cloud_firestore',
+              code: 'permission-denied',
+            );
+      await tester.pumpWidget(
+        app(
+          backend,
+          SwipeScreen(
+            roomCode: 'ROOM-ID',
+            currentUser: AppUser(id: 'guest', name: 'Guest'),
+            radius: 1,
+            maxOptions: 2,
+            restaurants: deck,
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.timedDrag(
+        find.byType(Card).last,
+        const Offset(500, 0),
+        const Duration(milliseconds: 300),
+      );
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.textContaining('not counted'), findsNothing);
+      expect(find.byType(ResultsScreen), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   test('room, start and vote failures map to plain messages', () {
     FirebaseFunctionsException callable(String code) =>

@@ -23,6 +23,7 @@ class PlaceCard extends StatelessWidget {
     this.note,
     this.child,
     this.menu,
+    this.shareable = false,
   });
 
   final Restaurant restaurant;
@@ -31,6 +32,10 @@ class PlaceCard extends StatelessWidget {
 
   /// Sits in the top right corner, usually a [PlaceMenu].
   final Widget? menu;
+
+  /// Puts Copy and Share in the top right corner, beside [menu], so sharing
+  /// clearly means this place.
+  final bool shareable;
 
   @override
   Widget build(BuildContext context) {
@@ -45,79 +50,99 @@ class PlaceCard extends StatelessWidget {
         color: theme.colorScheme.primary.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(18),
       ),
-      padding: const EdgeInsets.all(16),
+      // The corner buttons sit in the outer half of the padding, which lines
+      // their icons up with the name and keeps their hover circles inside
+      // the stack, where they are neither clipped nor dead to taps.
+      padding: const EdgeInsets.all(8),
       child: Stack(
         children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (restaurant.photoUrl case final photo?)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(12),
-                    child: AspectRatio(
-                      aspectRatio: 16 / 9,
-                      child: Image.network(
-                        photo,
-                        fit: BoxFit.cover,
-                        semanticLabel: 'Photo of ${restaurant.name}',
-                        // A photo that will not load leaves the card as it
-                        // would be without one.
-                        errorBuilder: (_, _, _) => const SizedBox.shrink(),
+          Padding(
+            padding: const EdgeInsets.all(8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (restaurant.photoUrl case final photo?)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: AspectRatio(
+                        aspectRatio: 16 / 9,
+                        child: Image.network(
+                          photo,
+                          fit: BoxFit.cover,
+                          semanticLabel: 'Photo of ${restaurant.name}',
+                          // A photo that will not load leaves the card as it
+                          // would be without one.
+                          errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                        ),
                       ),
                     ),
                   ),
-                ),
-              Padding(
-                padding: EdgeInsets.only(right: menu == null ? 0 : 36),
-                child: Text(
-                  restaurant.name,
-                  style: theme.textTheme.headlineSmall!.copyWith(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 24,
+                Padding(
+                  // Room beside the name for the corner buttons, so a long name
+                  // wraps instead of running under them.
+                  padding: EdgeInsets.only(
+                    right: (menu == null ? 0 : 36) + (shareable ? 84 : 0),
+                  ),
+                  child: Text(
+                    restaurant.name,
+                    style: theme.textTheme.headlineSmall!.copyWith(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 24,
+                    ),
                   ),
                 ),
-              ),
-              if (restaurant.foodLabels.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                FoodChips(labels: restaurant.foodLabels, expandable: true),
-              ],
-              if (restaurant.address.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Text(restaurant.address, style: theme.textTheme.bodyLarge),
-              ],
-              if (restaurant.note case final typed?) ...[
-                const SizedBox(height: 4),
-                Text(
-                  typed,
-                  style: theme.textTheme.bodyMedium!.copyWith(
-                    fontStyle: FontStyle.italic,
+                if (restaurant.foodLabels.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  FoodChips(labels: restaurant.foodLabels, expandable: true),
+                ],
+                if (restaurant.address.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(restaurant.address, style: theme.textTheme.bodyLarge),
+                ],
+                if (restaurant.note case final typed?) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    typed,
+                    style: theme.textTheme.bodyMedium!.copyWith(
+                      fontStyle: FontStyle.italic,
+                    ),
                   ),
-                ),
+                ],
+                if (!restaurant.userEntered || note != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    [
+                      if (!restaurant.userEntered) 'Distance: $distance',
+                      if (note case final note?) note,
+                    ].join(' · '),
+                    style: theme.textTheme.bodyMedium!.copyWith(color: inkSoft),
+                  ),
+                ],
+                if (DietaryNote.textFor(restaurant.dietary) != null) ...[
+                  const SizedBox(height: 8),
+                  DietaryNote(dietary: restaurant.dietary),
+                ],
+                if (child case final child?) ...[
+                  const SizedBox(height: 16),
+                  child,
+                ],
               ],
-              if (!restaurant.userEntered || note != null) ...[
-                const SizedBox(height: 4),
-                Text(
-                  [
-                    if (!restaurant.userEntered) 'Distance: $distance',
-                    if (note case final note?) note,
-                  ].join(' · '),
-                  style: theme.textTheme.bodyMedium!.copyWith(color: inkSoft),
-                ),
-              ],
-              if (DietaryNote.textFor(restaurant.dietary) != null) ...[
-                const SizedBox(height: 8),
-                DietaryNote(dietary: restaurant.dietary),
-              ],
-              if (child case final child?) ...[
-                const SizedBox(height: 16),
-                child,
-              ],
-            ],
+            ),
           ),
-          if (menu case final menu?)
-            Positioned(top: -8, right: -8, child: menu),
+          if (menu != null || shareable)
+            Positioned(
+              top: 0,
+              right: 0,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (shareable) PlaceShareButtons(restaurant: restaurant),
+                  if (menu case final menu?) menu,
+                ],
+              ),
+            ),
         ],
       ),
     );
@@ -212,17 +237,30 @@ class PlaceShareButtons extends StatelessWidget {
   );
 }
 
-/// Credit for the listings, shown wherever place details are.
+/// Credit for the listings, shown wherever place details are. HERE's terms
+/// ask for its copyright notice on anything built from its results.
 class PlaceCredit extends StatelessWidget {
   const PlaceCredit({super.key});
 
+  static String get notice => '© ${DateTime.now().year} HERE';
+
+  static String textFor(BuildContext context) =>
+      _inDemo(context)
+          ? 'Made-up places for the demo'
+          : 'Place details $notice';
+
+  /// Just the notice, or null in the demo.
+  static String? shortFor(BuildContext context) =>
+      _inDemo(context) ? null : notice;
+
+  static TextStyle styleOf(BuildContext context) =>
+      Theme.of(context).textTheme.bodySmall!.copyWith(color: inkSoft);
+
   @override
   Widget build(BuildContext context) => Text(
-    _inDemo(context)
-        ? 'Made-up places for the demo'
-        : 'Place details from HERE',
+    textFor(context),
     textAlign: TextAlign.center,
-    style: Theme.of(context).textTheme.bodySmall!.copyWith(color: inkSoft),
+    style: styleOf(context),
   );
 }
 
@@ -299,6 +337,8 @@ class PlaceActions extends StatelessWidget {
             showModalBottomSheet<void>(
               context: context,
               showDragHandle: true,
+              isScrollControlled: true,
+              useSafeArea: true,
               builder: (context) => _DirectionsChoice(links: links),
             );
           }),
@@ -357,36 +397,39 @@ class _DirectionsChoice extends StatelessWidget {
         (links.deviceMaps, "Your phone's maps app", null),
     ];
     return SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
-            child: Text(
-              'Get directions with',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-          ),
-          for (final (url, label, note) in choices)
-            if (url != null)
-              _link(
-                url,
-                (follow) => ListTile(
-                  leading: const Icon(Icons.directions),
-                  title: Text(label),
-                  subtitle: note == null ? null : Text(note),
-                  onTap:
-                      follow == null
-                          ? null
-                          : () {
-                            follow();
-                            Navigator.pop(context);
-                          },
-                ),
+      // Scrolls when big text makes the choices taller than the sheet.
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+              child: Text(
+                'Get directions with',
+                style: Theme.of(context).textTheme.titleMedium,
               ),
-          const SizedBox(height: 8),
-        ],
+            ),
+            for (final (url, label, note) in choices)
+              if (url != null)
+                _link(
+                  url,
+                  (follow) => ListTile(
+                    leading: const Icon(Icons.directions),
+                    title: Text(label),
+                    subtitle: note == null ? null : Text(note),
+                    onTap:
+                        follow == null
+                            ? null
+                            : () {
+                              follow();
+                              Navigator.pop(context);
+                            },
+                  ),
+                ),
+            const SizedBox(height: 8),
+          ],
+        ),
       ),
     );
   }

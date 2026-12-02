@@ -9,6 +9,8 @@ import 'package:uuid/uuid.dart';
 import '../models/insights.dart';
 import '../models/own_spot.dart';
 import '../models/restaurant.dart';
+import 'backend_session.dart';
+import 'deck_loader.dart';
 import 'device_location.dart';
 import 'live_search.dart';
 import 'room_backstop.dart';
@@ -167,6 +169,28 @@ RoomResults? callableResults(Object? raw, int members) {
     participants: members,
     winnerCard: winnerCard is Map ? cardRestaurant(winnerCard) : null,
     backupCard: backupCard is Map ? cardRestaurant(backupCard) : null,
+    countedOut: (raw['countedOut'] as num?)?.toInt() ?? 0,
+  );
+}
+
+/// The host's view of who is still voting, from a results check.
+HostProgress? hostProgress(Object? raw) {
+  if (raw is! Map || raw['people'] is! List) return null;
+  return HostProgress(
+    people: [
+      for (final person in raw['people'] as List)
+        if (person is Map)
+          VoterProgress(
+            name: person['name'] as String?,
+            host: person['host'] == true,
+            done: person['done'] == true,
+            inactive: Duration(
+              seconds: (person['inactiveSeconds'] as num).toInt(),
+            ),
+          ),
+    ],
+    votesIn: (raw['votesIn'] as num?)?.toInt() ?? 0,
+    votesTotal: (raw['votesTotal'] as num?)?.toInt() ?? 0,
   );
 }
 
@@ -177,12 +201,14 @@ class CallableRoomBackend implements RoomBackend {
     FirebaseFirestore? firestore,
     FirebaseFunctions? functions,
     FirebaseAuth? auth,
+    BackendSession? session,
     Future<SearchOrigin> Function()? locate,
     DeviceLocator? locator,
     this.usesFictionalRestaurants = false,
   }) : _db = firestore ?? FirebaseFirestore.instance,
        _functions = functions ?? FirebaseFunctions.instance,
        _auth = auth ?? FirebaseAuth.instance,
+       _session = session,
        _locator = locator ?? DeviceLocator(),
        _fixedLocate = locate;
 
@@ -195,6 +221,17 @@ class CallableRoomBackend implements RoomBackend {
   Future<SearchOrigin> _locate() => _fixedLocate?.call() ?? _locator.locate();
   final _expiries = <String, Timestamp>{};
 
+  final BackendSession? _session;
+  late final WaitingCounts? _waitingCounts =
+      _session == null
+          ? null
+          : WaitingCounts(
+            _session,
+            (name) => _call('countEvent', {'name': name}),
+          );
+
+  Future<void> _ready() async => _session?.ready();
+
   String get _uid => _auth.currentUser!.uid;
 
   @override
@@ -206,9 +243,21 @@ class CallableRoomBackend implements RoomBackend {
     String name,
     Map<String, Object?> data,
   ) async {
-    final result = await _functions.httpsCallable(name).call(data);
+    await _ready();
+    final result = await _functions
+        .httpsCallable(
+          name,
+          // The searching callables accept each App Check token only once.
+          options:
+              _searching.contains(name)
+                  ? HttpsCallableOptions(limitedUseAppCheckToken: true)
+                  : null,
+        )
+        .call(data);
     return Map<String, dynamic>.from(result.data as Map);
   }
+
+  static const _searching = {'startRoom', 'createQuickPick'};
 
   @override
   Future<CreatedRoom> createRoom() async {
@@ -235,7 +284,6 @@ class CallableRoomBackend implements RoomBackend {
     String? mySeat;
     var deck = <Restaurant>[];
     var myVotes = <String>{};
-    var deckRequested = false;
 
     void emit() {
       final data = roomData;
@@ -264,23 +312,17 @@ class CallableRoomBackend implements RoomBackend {
     // Re-runs [apply] on the room as last known; set once [apply] exists.
     late final void Function() refresh;
 
-    // Decks never change once stored, so one read is enough.
+    final deckLoader = DeckLoader<Map<String, dynamic>>(
+      (deckId) async => (await _db.doc('restaurantDecks/$deckId').get()).data(),
+    );
     void loadDeck(String deckId) {
-      if (deckRequested) return;
-      deckRequested = true;
-      _db
-          .doc('restaurantDecks/$deckId')
-          .get()
-          .then((snapshot) {
-            final stored = snapshot.data();
-            // The deck may already have come with a catch-up answer.
-            if (stored != null && deck.isEmpty) deck = deckRestaurants(stored);
-            // With the cards known, a finished voter starts waiting for results.
-            refresh();
-          })
-          .catchError((Object error) {
-            if (!controller.isClosed) controller.addError(error);
-          });
+      deckLoader.load(deckId, (stored) {
+        if (controller.isClosed) return;
+        // The deck may already have come with a catch-up answer.
+        if (deck.isEmpty) deck = deckRestaurants(stored);
+        // With the cards known, a finished voter starts waiting for results.
+        refresh();
+      });
     }
 
     late final RoomBackstop backstop;
@@ -353,7 +395,7 @@ class CallableRoomBackend implements RoomBackend {
         final cards = view['deck'];
         if (cards is Map && deck.isEmpty) {
           deck = deckRestaurants(Map<String, dynamic>.from(cards));
-          deckRequested = true;
+          deckLoader.markLoaded();
         }
         // Before any snapshot, the server's view is all there is.
         apply(roomData ?? ahead);
@@ -366,7 +408,14 @@ class CallableRoomBackend implements RoomBackend {
     );
 
     controller = StreamController<RoomState>(
-      onListen: () {
+      onListen: () async {
+        try {
+          await _ready();
+        } catch (error) {
+          if (!controller.isClosed) controller.addError(error);
+          return;
+        }
+        if (controller.isClosed) return;
         // Until the listener's first snapshot, the backstop is the only way
         // to learn the room if the live connection is slow from the start.
         backstop.start();
@@ -463,6 +512,7 @@ class CallableRoomBackend implements RoomBackend {
   Future<Timestamp> _expiryOf(String roomId) async {
     final known = _expiries[roomId];
     if (known != null) return known;
+    await _ready();
     final room = await _db.doc('rooms/$roomId').get();
     return _expiries[roomId] = room.data()!['expiresAt'] as Timestamp;
   }
@@ -476,6 +526,7 @@ class CallableRoomBackend implements RoomBackend {
     required int total,
     bool auto = false,
   }) async {
+    await _ready();
     // Ballots carry the room's expiry so they are cleaned up with it.
     await _db.doc('rooms/$roomId/votes/$_uid/ballot/${restaurant.id}').set({
       'liked': liked,
@@ -490,10 +541,23 @@ class CallableRoomBackend implements RoomBackend {
       _call('setNoTimer', {'roomId': roomId, 'noTimer': noTimer});
 
   @override
-  Future<void> nudge(String roomId) async {
+  Future<HostProgress?> nudge(String roomId) async {
     // Closes the room on the server once everyone has voted or time is up.
-    await _call('roomResults', {'roomId': roomId});
+    final result = await _call('roomResults', {'roomId': roomId});
+    return hostProgress(result['progress']);
   }
+
+  @override
+  Future<bool> votingClosed(String roomId) async =>
+      (await _call('roomResults', {
+        'roomId': roomId,
+        'view': 'room',
+      }))['status'] ==
+      'closed';
+
+  @override
+  Future<void> finishWithoutInactive(String roomId) =>
+      _call('roomResults', {'roomId': roomId, 'finish': 'inactive'});
 
   // Finds the location while the host waits for guests, so Start does not.
   @override
@@ -513,12 +577,15 @@ class CallableRoomBackend implements RoomBackend {
   Uri sitePage(String path) => sitePageLink(_siteOrigin, path);
 
   @override
-  Future<bool> updateRequired(int build) async =>
-      (await _call('appStatus', {
-        'build': build,
-        if (_platform case final platform?) 'platform': platform,
-      }))['updateRequired'] ==
-      true;
+  Future<bool> updateRequired(int build) async {
+    // Only people who use the app are checked, once they do.
+    await _session?.whenStarted;
+    return (await _call('appStatus', {
+          'build': build,
+          if (_platform case final platform?) 'platform': platform,
+        }))['updateRequired'] ==
+        true;
+  }
 
   // Sent with the app-open check for the daily count of sessions by platform.
   static String? get _platform {
@@ -532,6 +599,8 @@ class CallableRoomBackend implements RoomBackend {
 
   @override
   Future<void> countEvent(String name) async {
+    final waiting = _waitingCounts;
+    if (waiting != null) return waiting.count(name);
     await _call('countEvent', {'name': name});
   }
 

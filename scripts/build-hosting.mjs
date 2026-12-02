@@ -3,9 +3,10 @@
 // Usage: node scripts/build-hosting.mjs --env production|staging [--skip-app]
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { addNotice, noticeShowsOn, parseNotice } from './site-notice.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ENTRIES = { production: 'lib/main.dart', staging: 'lib/main_staging.dart' };
@@ -112,13 +113,44 @@ function configureLoader(appDir, engineFolder) {
     `_flutter.loader.load({\n  config: { fontFallbackBaseUrl: "fonts/", canvasKitBaseUrl: "${engineFolder}/" },`));
 }
 
+// Writes the Firebase JS SDK version the Firebase plugins expect into the
+// script that loads the SDK ahead of the app (web/firebase_sdk.js), so the
+// two never drift apart when the plugins are upgraded.
+function pinFirebaseSdk(appDir) {
+  const config = JSON.parse(readFileSync(join(root, '.dart_tool/package_config.json'), 'utf8'));
+  const core = config.packages.find(pkg => pkg.name === 'firebase_core_web');
+  if (!core) throw new Error('firebase_core_web is missing from .dart_tool/package_config.json; run flutter pub get.');
+  // Package roots are file URLs, or relative to .dart_tool/ for path packages.
+  const packageRoot = new URL(core.rootUri.endsWith('/') ? core.rootUri : `${core.rootUri}/`,
+    pathToFileURL(join(root, '.dart_tool') + '/'));
+  const versionFile = fileURLToPath(new URL('lib/src/firebase_sdk_version.dart', packageRoot));
+  const version = readFileSync(versionFile, 'utf8').match(/supportedFirebaseJsSdkVersion = '([0-9.]+)'/)?.[1];
+  if (!version) throw new Error(`Could not read the Firebase JS SDK version from ${versionFile}.`);
+  const script = join(appDir, 'firebase_sdk.js');
+  const text = readFileSync(script, 'utf8');
+  if (!text.includes('__FIREBASE_JS_SDK_VERSION__')) throw new Error('Unexpected firebase_sdk.js; cannot set the SDK version.');
+  writeFileSync(script, text.replace('__FIREBASE_JS_SDK_VERSION__', version));
+  return version;
+}
+
 rmSync(output, { recursive: true, force: true });
 mkdirSync(output, { recursive: true });
 cpSync(join(root, 'site'), output, { recursive: true });
+// The notice's settings are build input, not part of the site.
+rmSync(join(output, 'notice.json'));
+const notice = parseNotice(JSON.parse(readFileSync(join(root, 'site/notice.json'), 'utf8')));
+const today = new Date().toISOString().slice(0, 10);
+const showNotice = noticeShowsOn(notice, today);
+if (showNotice) {
+  for (const page of readdirSync(output).filter(name => name.endsWith('.html'))) {
+    writeFileSync(join(output, page), addNotice(readFileSync(join(output, page), 'utf8'), notice));
+  }
+}
 cpSync(appBuild, join(output, 'app'), { recursive: true });
 const mirrored = await mirrorFallbackFonts(join(output, 'app'));
 const engineFolder = versionEngine(join(output, 'app'));
 configureLoader(join(output, 'app'), engineFolder);
+const firebaseSdk = pinFirebaseSdk(join(output, 'app'));
 // The home page starts downloading the app's largest files once it is idle,
 // so opening the app from it is quicker. The engine comes in two builds; the
 // page picks the one the loader will.
@@ -150,4 +182,6 @@ for (const page of [...readdirSync(output).filter(name => name.endsWith('.html')
   const path = join(output, page);
   writeFileSync(path, readFileSync(path, 'utf8').replaceAll('%SITE_ORIGIN%', ORIGINS[environment]));
 }
-console.log(`Hosting folder ready for ${environment}: build/hosting (site at /, app at /app; ${mirrored} fallback fonts served locally; engine in /app/${engineFolder}).`);
+console.log(`Hosting folder ready for ${environment}: build/hosting (site at /, app at /app; ${mirrored} fallback fonts served locally; engine in /app/${engineFolder}; Firebase JS SDK ${firebaseSdk}).`);
+console.log(showNotice ? `Site notice shown (until ${notice.showUntil}).`
+  : notice ? `Site notice not shown: ${today} is outside ${notice.showFrom} to ${notice.showUntil}.` : 'No site notice set.');

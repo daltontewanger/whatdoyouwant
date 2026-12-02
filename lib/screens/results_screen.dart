@@ -8,6 +8,7 @@ import '../services/place_links.dart';
 import '../services/result_nudges.dart';
 import '../services/room_backend.dart';
 import 'food_loader.dart';
+import 'host_waiting.dart';
 import 'place_card.dart';
 import 'place_marks.dart';
 import 'report_place.dart';
@@ -43,6 +44,9 @@ class ResultsScreenState extends State<ResultsScreen> {
   Stream<RoomState>? _roomStream;
   late RoomBackend _backend;
   ResultNudges? _nudges;
+  HostProgress? _progress;
+  DateTime? _progressAt;
+  bool _finishing = false;
 
   @override
   void didChangeDependencies() {
@@ -51,7 +55,35 @@ class ResultsScreenState extends State<ResultsScreen> {
     _backend = RoomBackendScope.of(context).backend;
     _roomStream = _backend.watch(widget.roomCode);
 
-    _nudges = ResultNudges(() => _backend.nudge(widget.roomCode))..start();
+    _nudges = ResultNudges(_checkProgress)..start();
+  }
+
+  // Each check can close the room; for the host it also says who is still
+  // voting.
+  Future<void> _checkProgress() async {
+    final progress = await _backend.nudge(widget.roomCode);
+    if (!mounted || progress == null) return;
+    setState(() {
+      _progress = progress;
+      _progressAt = DateTime.now();
+    });
+  }
+
+  Future<void> _finishWithoutInactive() async {
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _finishing = true);
+    try {
+      await _backend.finishWithoutInactive(widget.roomCode);
+      await _checkProgress();
+    } catch (_) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text("Couldn't finish yet. Try again in a moment."),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _finishing = false);
+    }
   }
 
   @override
@@ -122,6 +154,23 @@ class ResultsScreenState extends State<ResultsScreen> {
 
                           if (!room.resultsReady) {
                             _nudges?.votingEndsAt(room.votingEndsAt);
+                            if (room.people.any((p) => p.you && p.host)) {
+                              // The host's list stays fresh with a check every
+                              // 20 seconds instead of every minute; the demo's
+                              // friends vote within seconds, so it checks
+                              // more often.
+                              _nudges?.every(
+                                RoomBackendScope.of(context).demo
+                                    ? const Duration(seconds: 2)
+                                    : const Duration(seconds: 20),
+                              );
+                              return HostWaiting(
+                                progress: _progress,
+                                checkedAt: _progressAt,
+                                finishing: _finishing,
+                                onFinish: _finishWithoutInactive,
+                              );
+                            }
                             return Center(
                               child: _ResultsLoader(
                                 remaining: room.remainingVoters,
@@ -172,6 +221,7 @@ class ResultsScreenState extends State<ResultsScreen> {
                             ],
                             random: widget.random,
                             onHome: _returnToHome,
+                            countedOut: results.countedOut,
                           );
                         },
                       ),
@@ -199,6 +249,7 @@ class _ResultView extends StatefulWidget {
     required this.others,
     required this.random,
     required this.onHome,
+    this.countedOut = 0,
   });
 
   final String roomId;
@@ -214,6 +265,9 @@ class _ResultView extends StatefulWidget {
   final Random? random;
   final VoidCallback onHome;
 
+  /// People who stopped voting and were finished without.
+  final int countedOut;
+
   @override
   State<_ResultView> createState() => _ResultViewState();
 }
@@ -226,13 +280,6 @@ class _ResultViewState extends State<_ResultView> {
   bool get _votedBackup => widget.backup != null && widget.backupLikes > 0;
 
   bool get _hasBackupTile => widget.backup != null || widget.others.isNotEmpty;
-
-  /// The place Copy and Share send: whichever card is open.
-  Restaurant get _shown {
-    if (!_backupOpen) return widget.winner;
-    if (_votedBackup) return widget.backup!;
-    return _randomBackup ?? widget.winner;
-  }
 
   // Drawn on the phone from the room's own places, so it costs no search.
   // Each person gets their own.
@@ -368,11 +415,24 @@ class _ResultViewState extends State<_ResultView> {
           shrug: widget.winnerLikes <= 0,
         ),
       ),
+      if (widget.countedOut > 0) ...[
+        const SizedBox(height: 6),
+        Text(
+          widget.countedOut == 1
+              ? 'One person stopped voting, so we finished without them.'
+              : '${widget.countedOut} people stopped voting, so we finished without them.',
+          textAlign: TextAlign.center,
+          style: Theme.of(
+            context,
+          ).textTheme.bodyMedium!.copyWith(color: inkSoft),
+        ),
+      ],
       const SizedBox(height: 16),
       PlaceCard(
         restaurant: widget.winner,
         note: _likedNote(widget.winnerLikes),
         menu: PlaceMenu(restaurant: widget.winner),
+        shareable: true,
         child: _actions(widget.winner),
       ),
       if (_hasBackupTile) ...[
@@ -417,24 +477,26 @@ class _ResultViewState extends State<_ResultView> {
         const SizedBox(height: 16),
         if (_votedBackup) ...[
           const Center(
-            child: _Banner(text: 'Your backup plan', icon: Icons.support),
+            child: _Banner(text: 'If not that, then this', icon: Icons.support),
           ),
           const SizedBox(height: 16),
           PlaceCard(
             restaurant: backup!,
             note: _likedNote(widget.backupLikes),
             menu: PlaceMenu(restaurant: backup),
+            shareable: true,
             child: _actions(backup),
           ),
         ] else if (random != null) ...[
           const Center(
-            child: _Banner(text: 'Your random backup plan', icon: Icons.casino),
+            child: _Banner(text: 'If not that, then this', icon: Icons.casino),
           ),
           const SizedBox(height: 16),
           PlaceCard(
             restaurant: random,
             note: 'picked at random',
             menu: PlaceMenu(restaurant: random),
+            shareable: true,
             child: _actions(random),
           ),
         ] else
@@ -485,30 +547,21 @@ class _ResultViewState extends State<_ResultView> {
         Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Stack(
-              alignment: Alignment.center,
-              children: [
-                Text(
-                  'Results',
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.headlineMedium!.copyWith(
-                    fontWeight: FontWeight.w900,
-                    fontSize: 34,
-                    color: theme.colorScheme.primary,
-                    shadows: const [
-                      Shadow(
-                        color: Colors.black12,
-                        blurRadius: 4,
-                        offset: Offset(1, 2),
-                      ),
-                    ],
+            Text(
+              'This is what you wanted',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.headlineMedium!.copyWith(
+                fontWeight: FontWeight.w900,
+                fontSize: 30,
+                color: theme.colorScheme.primary,
+                shadows: const [
+                  Shadow(
+                    color: Colors.black12,
+                    blurRadius: 4,
+                    offset: Offset(1, 2),
                   ),
-                ),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: PlaceShareButtons(restaurant: _shown),
-                ),
-              ],
+                ],
+              ),
             ),
             const SizedBox(height: 12),
           ],

@@ -22,6 +22,8 @@ plugins {
     // START: FlutterFire Configuration
     id("com.google.gms.google-services") version("4.4.4") apply false
     // END: FlutterFire Configuration
+    // Not applied: AGP compiles Kotlin itself, and this sets which Kotlin
+    // compiler it uses (AGP's bundled one is older than Flutter allows).
     id("org.jetbrains.kotlin.android") version "2.3.20" apply false
 }
 

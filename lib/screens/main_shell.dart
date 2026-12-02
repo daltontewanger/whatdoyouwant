@@ -12,9 +12,7 @@ import 'step_card.dart';
 /// its middle. Rooms open on top of it, so the bar steps aside while a room
 /// is running.
 class MainShell extends StatefulWidget {
-  const MainShell({super.key, required this.currentUid});
-
-  final String currentUid;
+  const MainShell({super.key});
 
   @override
   State<MainShell> createState() => _MainShellState();
@@ -30,6 +28,7 @@ class _MainShellState extends State<MainShell> {
       showDragHandle: true,
       backgroundColor: const Color(0xFFFFFAF0),
       isScrollControlled: true,
+      useSafeArea: true,
       builder: (context) => const _Menu(),
     );
     final home = _home.currentState;
@@ -57,7 +56,7 @@ class _MainShellState extends State<MainShell> {
   @override
   Widget build(BuildContext context) {
     final accounts = RoomBackendScope.of(context).accounts;
-    final home = HomeScreen(key: _home, currentUid: widget.currentUid);
+    final home = HomeScreen(key: _home);
     // Builds without accounts have nothing to show on an Account tab.
     if (accounts == null) return home;
     return FloatingBarInset(
@@ -287,10 +286,23 @@ class _Menu extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 16),
-            for (final (step, choice) in entries) ...[
-              StepCard(step: step, onTap: () => Navigator.pop(context, choice)),
-              const SizedBox(height: 12),
-            ],
+            // Scrolls once big text makes the choices taller than the sheet.
+            Flexible(
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final (step, choice) in entries) ...[
+                      StepCard(
+                        step: step,
+                        onTap: () => Navigator.pop(context, choice),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                  ],
+                ),
+              ),
+            ),
           ],
         ),
       ),

@@ -49,15 +49,38 @@ class FakeRoomBackend implements RoomBackend {
   }
 
   @override
-  Future<void> nudge(String roomId) async => nudges++;
+  Future<HostProgress?> nudge(String roomId) async {
+    nudges++;
+    return progress;
+  }
+
+  /// What the host's waiting screen hears back from a nudge.
+  HostProgress? progress;
+  int finishes = 0;
+
+  @override
+  Future<void> finishWithoutInactive(String roomId) async => finishes++;
+
+  /// What the server says when the screen asks whether voting has ended.
+  bool closed = false;
+
+  @override
+  Future<bool> votingClosed(String roomId) async => closed;
   LiveSearchAllowance? allowance;
   @override
   Future<LiveSearchAllowance?> liveSearchAllowance() async => allowance;
   @override
   Uri? joinLinkFor(String joinCode) =>
       Uri.parse('https://example.test/app/join/$joinCode');
+
+  /// Site pages the app asked to open, in order.
+  final pagesOpened = <String>[];
   @override
-  Uri sitePage(String path) => Uri.parse('https://example.test$path');
+  Uri sitePage(String path) {
+    pagesOpened.add(path);
+    return Uri.parse('https://example.test$path');
+  }
+
   bool tooOld = false;
   @override
   Future<bool> updateRequired(int build) async => tooOld;
@@ -199,6 +222,7 @@ RoomState state({
   List<Restaurant>? restaurants,
   DateTime? votingEndsAt,
   bool untimed = false,
+  List<RoomPerson> people = const [],
 }) => RoomState(
   id: 'ROOM-ID',
   joinCode: null,
@@ -213,6 +237,7 @@ RoomState state({
   results: results,
   votingEndsAt: votingEndsAt,
   untimed: untimed,
+  people: people,
 );
 
 /// The screen under test inside the room backend scope, with any stores it needs.
@@ -253,6 +278,8 @@ class ShellAuth extends Fake implements FirebaseAuth {
 }
 
 class FakeUser extends Fake implements User {
+  @override
+  String get uid => 'fake-uid';
   bool anonymous = true;
   bool verified = false;
   bool failLink = false;

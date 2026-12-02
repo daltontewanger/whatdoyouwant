@@ -56,6 +56,37 @@ test('the site policy blocks framing and inline scripts', () => {
   }
 });
 
+test("the app's policy is enforced and allows no inline or eval'd scripts", () => {
+  for (const file of ['firebase.production.json', 'firebase.staging.json']) {
+    const config = JSON.parse(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'));
+    const rule = config.hosting.headers.find(rule => rule.source === '/app{,/**}');
+    assert.ok(!rule.headers.some(header => header.key === 'Content-Security-Policy-Report-Only'), file);
+    const policy = rule.headers.find(header => header.key === 'Content-Security-Policy').value;
+    const scripts = policy.match(/script-src ([^;]+)/)[1].split(' ');
+    assert.ok(!scripts.includes("'unsafe-inline'") && !scripts.includes("'unsafe-eval'"), `${file}: ${policy}`);
+    // Flutter's engine compiles WebAssembly, which is all this allows.
+    assert.ok(scripts.includes("'wasm-unsafe-eval'"), file);
+    for (const directive of ["frame-ancestors 'none'", "object-src 'none'", "base-uri 'self'", "form-action 'none'"]) {
+      assert.ok(policy.includes(directive), `${file}: ${directive}`);
+    }
+  }
+});
+
+test('the app page loads Firebase from a file, never an inline script', () => {
+  const html = fs.readFileSync(path.join(__dirname, '../web/index.html'), 'utf8');
+  for (const script of html.match(/<script[^>]*>/g)) assert.match(script, / src="[^"/:]+\.js"/, script);
+  assert.match(html, /<script type="module" src="firebase_sdk\.js">/);
+  // firebase_sdk.js starts the app once Firebase is in place.
+  assert.doesNotMatch(html, /<script[^>]*flutter_bootstrap/);
+  const loader = fs.readFileSync(path.join(__dirname, '../web/firebase_sdk.js'), 'utf8');
+  for (const name of ['firebase_core', 'firebase_auth', 'firebase_app_check', 'firebase_firestore', 'firebase_functions']) {
+    assert.ok(loader.includes(`window.${name} =`), name);
+  }
+  assert.match(loader, /loader\.src = 'flutter_bootstrap\.js'/);
+  const build = fs.readFileSync(path.join(__dirname, '../scripts/build-hosting.mjs'), 'utf8');
+  assert.match(build, /supportedFirebaseJsSdkVersion/);
+});
+
 test("the web app's files revalidate, so a new release never mixes with cached ones", () => {
   // Flutter keeps the same names across releases (the icon font is trimmed to
   // the icons in use), so a cached copy can be missing a new release's glyphs.
@@ -121,4 +152,33 @@ test("the hero phone's screens exist and each has a matching dot", () => {
     assert.match(html, new RegExp(`<button type="button" data-shot="${shot}" aria-pressed="(true|false)" aria-label="[A-Z][a-z]+"></button>`), shot);
   }
   assert.match(html, /class="demo-pause"/);
+});
+
+test('the site notice is checked, shows only between its dates, and links within the site', async () => {
+  const { parseNotice, noticeShowsOn, addNotice } = await import('../scripts/site-notice.mjs');
+  const notice = parseNotice(JSON.parse(fs.readFileSync(path.join(site, 'notice.json'), 'utf8')));
+  if (notice?.link) {
+    const [page, anchor] = notice.link.href.slice(1).split('#');
+    const html = read(`${page || 'index'}.html`);
+    if (anchor) assert.ok(html.includes(`id="${anchor}"`), `${notice.link.href} points at a real section`);
+  }
+  assert.equal(parseNotice({ notice: null }), null);
+  const sample = parseNotice({ notice: { message: 'Terms <changing> soon.', showFrom: '2026-12-01', showUntil: '2026-12-31',
+    link: { text: 'Read them', href: '/terms#changes' } } });
+  assert.equal(noticeShowsOn(sample, '2026-11-30'), false);
+  assert.equal(noticeShowsOn(sample, '2026-12-01'), true);
+  assert.equal(noticeShowsOn(sample, '2026-12-31'), true);
+  assert.equal(noticeShowsOn(sample, '2027-01-01'), false);
+  const page = addNotice(read('terms.html'), sample);
+  const header = page.indexOf('</header>');
+  const added = page.indexOf('<aside class="site-notice"');
+  assert.ok(header > 0 && added > header && added < page.indexOf('<main'), 'between the top bar and the content');
+  assert.ok(page.includes('Terms &lt;changing&gt; soon. <a href="/terms#changes">Read them</a>'), 'text is escaped');
+  const bad = fields => () => parseNotice({ notice: { message: 'Hi', showFrom: '2026-12-01', showUntil: '2026-12-31', ...fields } });
+  assert.throws(bad({ link: { text: 'Elsewhere', href: 'https://example.com' } }), /link/);
+  assert.throws(bad({ link: { text: 'Elsewhere', href: '//example.com' } }), /link/);
+  assert.throws(bad({ link: { text: 'Script', href: '/x" onclick="y' } }), /link/);
+  assert.throws(bad({ showUntil: '2026-11-01' }), /dates/);
+  assert.throws(bad({ message: 'x'.repeat(241) }), /message/);
+  assert.throws(() => parseNotice({}), /notice/);
 });

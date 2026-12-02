@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -90,6 +91,61 @@ Future<void> openSitePage(
   if (!opened) {
     messenger.showSnackBar(
       const SnackBar(content: Text('Could not open that page.')),
+    );
+  }
+}
+
+/// "By continuing you agree to our Terms of use and Privacy Policy", with
+/// both as links, under the buttons that start a room, join one or make an
+/// account. HERE asks that people agree to the terms before they see its
+/// place details.
+class AgreeNote extends StatefulWidget {
+  const AgreeNote({super.key, this.action = 'continuing'});
+
+  /// What the person is doing, as in "By joining you agree…".
+  final String action;
+
+  @override
+  State<AgreeNote> createState() => _AgreeNoteState();
+}
+
+class _AgreeNoteState extends State<AgreeNote> {
+  late final _terms =
+      TapGestureRecognizer()..onTap = () => openSitePage(context, '/terms');
+  late final _privacy =
+      TapGestureRecognizer()..onTap = () => openSitePage(context, '/privacy');
+
+  @override
+  void dispose() {
+    _terms.dispose();
+    _privacy.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final style = theme.textTheme.bodySmall!.copyWith(
+      color: theme.colorScheme.onSurface.withValues(alpha: 0.7),
+    );
+    final link = style.copyWith(
+      color: theme.colorScheme.primary,
+      decoration: TextDecoration.underline,
+      decorationColor: theme.colorScheme.primary,
+    );
+    return Text.rich(
+      TextSpan(
+        style: style,
+        children: [
+          // Non-breaking spaces keep each link on one line.
+          TextSpan(text: 'By ${widget.action} you agree to our '),
+          TextSpan(text: 'Terms of use', style: link, recognizer: _terms),
+          const TextSpan(text: ' and '),
+          TextSpan(text: 'Privacy Policy', style: link, recognizer: _privacy),
+          const TextSpan(text: '.'),
+        ],
+      ),
+      textAlign: TextAlign.center,
     );
   }
 }
