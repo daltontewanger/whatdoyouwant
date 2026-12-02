@@ -30,6 +30,10 @@ function createGeneration({ db, FieldValue, Timestamp, HttpsError, provider, now
   const configRef = db.doc('config/liveSearch');
   const leaseRef = (mode, targetId) => db.doc(`deckGenerations/${mode}_${targetId}`);
   const weekRef = (uid, week) => db.doc(`usageWeeks/${uid}_${week.key}`);
+  // Searches a deleted account used this week, kept under a keyed hash of its
+  // verified email so a new account with that address carries them on.
+  const carryRef = key => db.doc(`usageCarry/${key}`);
+  const carriedIn = (carry, week) => (carry?.exists && carry.data().weekKey === week.key ? carry.data().used : 0);
   // Each provider has its own ledger, so the fake provider never spends HERE's budget.
   const monthRef = month => db.doc(`usageMonths/${provider.id}_${month}`);
   const paused = () => new HttpsError('unavailable', 'Live search is paused.', { reason: 'live-search-paused' });
@@ -48,7 +52,7 @@ function createGeneration({ db, FieldValue, Timestamp, HttpsError, provider, now
     }
   }
 
-  async function reserve({ uid, mode, targetId, target }) {
+  async function reserve({ uid, carryKey, mode, targetId, target }) {
     const lease = leaseRef(mode, targetId);
     const token = randomBytes(8).toString('hex');
     const createdAt = await createdAtOf(uid);
@@ -56,9 +60,9 @@ function createGeneration({ db, FieldValue, Timestamp, HttpsError, provider, now
       const at = now();
       const week = weekOf(at);
       const month = monthOf(at);
-      const [checked, config, usage, ledger, entitlement, running] = await Promise.all([
+      const [checked, config, usage, ledger, entitlement, running, carry] = await Promise.all([
         target.check(tx), tx.get(configRef), tx.get(weekRef(uid, week)), tx.get(monthRef(month)),
-        tx.get(db.doc(`entitlements/${uid}`)), tx.get(lease)]);
+        tx.get(db.doc(`entitlements/${uid}`)), tx.get(lease), carryKey ? tx.get(carryRef(carryKey)) : null]);
       // A target that already has its deck costs nothing, paused or not.
       if (checked.done) return { done: checked.done };
       if (running.exists && running.data().status === 'executing' && running.data().leaseExpiresAt.toMillis() > at) {
@@ -69,9 +73,11 @@ function createGeneration({ db, FieldValue, Timestamp, HttpsError, provider, now
         log({ event: 'live_search_paused', reason: settings.pausedReason });
         throw paused();
       }
+      const carried = carriedIn(carry, week);
+      // Someone back with a new account isn't new, so the weekly cap applies.
       const { cap, reason, resetsAt } = allowanceFor({ config: settings, data: config.data(),
-        entitlement: entitlement.data()?.entitlement ?? 'free', createdAt, at, week });
-      const taken = (usage.data()?.used ?? 0) + (usage.data()?.reserved ?? 0);
+        entitlement: entitlement.data()?.entitlement ?? 'free', createdAt: carried ? null : createdAt, at, week });
+      const taken = (usage.data()?.used ?? 0) + (usage.data()?.reserved ?? 0) + carried;
       if (taken >= cap) {
         log({ event: reason === 'weekly-cap' ? 'weekly_cap_reached' : 'new_account_cap_reached', cap });
         throw new HttpsError('resource-exhausted', 'No live searches left for now.',
@@ -137,12 +143,12 @@ function createGeneration({ db, FieldValue, Timestamp, HttpsError, provider, now
 
   // `lists` holds the never, closed and favorite card IDs this deck should honour.
   // `counts` adds to the usage counts once the deck is made.
-  async function generateDeck({ uid, mode, targetId, search, target, lists = {}, counts = {} }) {
+  async function generateDeck({ uid, carryKey = null, mode, targetId, search, target, lists = {}, counts = {} }) {
     // Wall-clock stage timings for the log; the injected clock is for limits.
     const began = Date.now();
     let reserved;
     try {
-      reserved = await reserve({ uid, mode, targetId, target });
+      reserved = await reserve({ uid, carryKey, mode, targetId, target });
     } catch (error) {
       const reason = error?.details?.reason;
       if (reason === 'weekly-cap') await metrics.add({ weeklyCapHits: 1 });
@@ -265,15 +271,17 @@ function createGeneration({ db, FieldValue, Timestamp, HttpsError, provider, now
 
   // What the app shows: searches left this week, when they reset, and whether
   // live search is paused. Read-only.
-  async function allowance(uid) {
+  async function allowance(uid, carryKey = null) {
     const at = now();
     const week = weekOf(at);
-    const [config, usage, entitlement, ledger, createdAt] = await Promise.all([configRef.get(), weekRef(uid, week).get(),
-      db.doc(`entitlements/${uid}`).get(), monthRef(monthOf(at)).get(), createdAtOf(uid)]);
+    const [config, usage, entitlement, ledger, createdAt, carry] = await Promise.all([configRef.get(),
+      weekRef(uid, week).get(), db.doc(`entitlements/${uid}`).get(), monthRef(monthOf(at)).get(), createdAtOf(uid),
+      carryKey ? carryRef(carryKey).get() : null]);
     const settings = liveSearchConfig(config.exists ? config.data() : null);
+    const carried = carriedIn(carry, week);
     const { cap, resetsAt, newAccount } = allowanceFor({ config: settings, data: config.data(),
-      entitlement: entitlement.data()?.entitlement ?? 'free', createdAt, at, week });
-    const used = (usage.data()?.used ?? 0) + (usage.data()?.reserved ?? 0);
+      entitlement: entitlement.data()?.entitlement ?? 'free', createdAt: carried ? null : createdAt, at, week });
+    const used = (usage.data()?.used ?? 0) + (usage.data()?.reserved ?? 0) + carried;
     const spent = (ledger.data()?.callsReserved ?? 0) + (ledger.data()?.callsCompleted ?? 0);
     return {
       weeklyCap: cap,
@@ -285,7 +293,21 @@ function createGeneration({ db, FieldValue, Timestamp, HttpsError, provider, now
     };
   }
 
-  return { generateDeck, reconcile, allowance, digest };
+  // Before an account is deleted: adds this week's searches to what its email
+  // already carries. The record goes when the week resets.
+  async function carryOver(uid, carryKey) {
+    if (!carryKey) return;
+    const week = weekOf(now());
+    await retryTransient(() => db.runTransaction(async tx => {
+      const [usage, carry] = await Promise.all([tx.get(weekRef(uid, week)), tx.get(carryRef(carryKey))]);
+      const own = (usage.data()?.used ?? 0) + (usage.data()?.reserved ?? 0);
+      if (!own) return;
+      tx.set(carryRef(carryKey), { weekKey: week.key, used: carriedIn(carry, week) + own,
+        expiresAt: Timestamp.fromMillis(week.resetsAt) });
+    }));
+  }
+
+  return { generateDeck, reconcile, allowance, carryOver, digest };
 }
 
 module.exports = { USAGE_WARNINGS, createGeneration, LEASE_MS };

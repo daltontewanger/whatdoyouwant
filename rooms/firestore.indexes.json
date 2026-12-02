@@ -33,6 +33,7 @@
     { "collectionGroup": "_requests", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },
     { "collectionGroup": "_limits", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },
     { "collectionGroup": "usageWeeks", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },
+    { "collectionGroup": "usageCarry", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },
     { "collectionGroup": "deckGenerations", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },
     { "collectionGroup": "quickPicks", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },
     { "collectionGroup": "byAccount", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },

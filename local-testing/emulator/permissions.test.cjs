@@ -87,7 +87,7 @@ test('clients cannot create rooms, transfer ownership, close rooms, or forge mem
 });
 test('quota, provider-usage and generation records are server-only, even for the person they count', async () => {
   const records = ['/config/liveSearch', '/usageWeeks/host_2026-10-05', '/usageMonths/here_2026-10',
-    '/deckGenerations/room_ROOM', '/entitlements/host'];
+    '/deckGenerations/room_ROOM', '/entitlements/host', '/usageCarry/host'];
   for (const path of records) await db.doc(path.slice(1)).set({ enabled: true, used: 0 });
   for (const uid of [undefined, 'host', 'guest']) {
     for (const path of records) {

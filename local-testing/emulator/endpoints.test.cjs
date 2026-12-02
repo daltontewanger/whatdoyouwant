@@ -21,15 +21,14 @@ async function request(url, body, token, method = 'POST') {
 }
 const auth = (action, body) => request(`http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:${action}?key=demo-api-key`, body);
 const call = (name, data, user) => request(`http://127.0.0.1:5001/${PROJECT}/us-central1/${name}`, { data }, user?.token);
-async function user(registered = false, verified = false) {
-  const email = `${randomUUID()}@example.test`;
+async function user(registered = false, verified = false, email = `${randomUUID()}@example.test`) {
   const password = 'fictional-test-password';
   let result = await auth('signUp', { ...(registered ? { email, password } : {}), returnSecureToken: true });
   assert.equal(result.status, 200);
   if (verified) {
     await auth('sendOobCode', { requestType: 'VERIFY_EMAIL', idToken: result.data.idToken });
     const codes = await request(`http://127.0.0.1:9099/emulator/v1/projects/${PROJECT}/oobCodes`, undefined, undefined, 'GET');
-    const code = codes.data.oobCodes.find(c => c.email === email && c.requestType === 'VERIFY_EMAIL').oobCode;
+    const code = codes.data.oobCodes.find(c => c.email === email.toLowerCase() && c.requestType === 'VERIFY_EMAIL').oobCode;
     assert.equal((await auth('update', { oobCode: code })).status, 200);
     result = await auth('signInWithPassword', { email, password, returnSecureToken: true });
   }
@@ -1019,6 +1018,52 @@ test('usage counts, activity records and place wins are server-only', async () =
   }
   assert.equal((await request(`${documents}/metrics`, undefined, someone.token, 'GET')).status, 403);
   assert.equal((await call('insightsReport', { from: '2026-11-01', to: '2026-11-06' }, someone)).status, 403);
+});
+
+test('live search: deleting an account and making a new one with the same email keeps this week\'s searches', async () => {
+  const email = `${randomUUID()}@example.test`;
+  const first = await user(true, true, email);
+  for (let i = 0; i < 2; i++) {
+    assert.equal((await call('createQuickPick', { requestId: randomUUID(), search: SEARCH }, first)).status, 200);
+  }
+  assert.equal((await call('deleteAccount', {}, first)).status, 200);
+  const carried = (await db.collection('usageCarry').get()).docs;
+  assert.equal(carried.length, 1);
+  const record = carried[0].data();
+  assert.deepEqual(Object.keys(record).sort(), ['expiresAt', 'used', 'weekKey']);
+  assert.equal(record.used, 2);
+  assert.ok(!carried[0].id.includes(email.split('@')[0]), 'only a keyed hash names the record');
+  assert.ok(record.expiresAt.toMillis() - Date.now() <= 7 * 24 * 3600000, 'kept until the week resets');
+
+  // A differently capitalised address is the same address.
+  const second = await user(true, true, email.toUpperCase());
+  let status = (await call('liveSearchStatus', {}, second)).data.result;
+  assert.deepEqual([status.weeklyCap, status.used, status.remaining], [20, 2, 18]);
+  assert.equal((await call('createQuickPick', { requestId: randomUUID(), search: SEARCH }, second)).status, 200);
+  assert.equal((await call('deleteAccount', {}, second)).status, 200);
+  assert.equal((await db.doc(carried[0].ref.path).get()).data().used, 3, 'a second re-creation adds on');
+
+  const third = await user(true, true, email);
+  status = (await call('liveSearchStatus', {}, third)).data.result;
+  assert.deepEqual([status.used, status.remaining], [3, 17]);
+  // Someone else starts fresh.
+  const other = (await call('liveSearchStatus', {}, await user(true, true))).data.result;
+  assert.deepEqual([other.used, other.remaining], [0, 20]);
+});
+
+test('live search: a returning email is held to what is left of the weekly cap', async () => {
+  await db.doc('config/liveSearch').set({ enabled: true, weeklyCaps: { free: 3 }, monthlyCallStop: 3500,
+    newAccounts: { enabled: false } });
+  const email = `${randomUUID()}@example.test`;
+  const first = await user(true, true, email);
+  for (let i = 0; i < 3; i++) {
+    assert.equal((await call('createQuickPick', { requestId: randomUUID(), search: SEARCH }, first)).status, 200);
+  }
+  assert.equal((await call('deleteAccount', {}, first)).status, 200);
+  const again = await user(true, true, email);
+  const refused = await call('createQuickPick', { requestId: randomUUID(), search: SEARCH }, again);
+  assert.equal(refused.status, 429);
+  assert.equal(refused.data.error.details.reason, 'weekly-cap');
 });
 
 test('live search: a just-created account gets the new-account allowance, read from Auth', async () => {

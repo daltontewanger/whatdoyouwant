@@ -8,6 +8,7 @@ const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { onMessagePublished } = require('firebase-functions/v2/pubsub');
 const { defineSecret } = require('firebase-functions/params');
+const { createHmac } = require('node:crypto');
 const logger = require('firebase-functions/logger');
 const { createMailDomainCheck } = require('./email-domain');
 const { createRoomHandlers, CALLABLES } = require('./handlers');
@@ -63,7 +64,12 @@ const provider = createHereProvider({
 // take each App Check token only once, so a token lifted from a real browser
 // can't be replayed by a script to spend searches.
 const SEARCHING = ['startRoom', 'createQuickPick'];
-const SEARCH_OPTIONS = { secrets: [hereKey], consumeAppCheckToken: true };
+// Keys the hash that carries a deleted account's weekly searches to a new
+// account with the same email, so the stored hash can't be matched against a
+// list of addresses. Only the callables that read or write that record get it.
+const usageCarryKey = defineSecret('USAGE_CARRY_KEY');
+const CARRYING = [...SEARCHING, 'liveSearchStatus', 'deleteAccount'];
+const SEARCH_OPTIONS = { secrets: [hereKey, usageCarryKey], consumeAppCheckToken: true };
 const handlers = createRoomHandlers({
   db, FieldValue, Timestamp, HttpsError, provider,
   deleteAuthUser: async uid => {
@@ -77,6 +83,7 @@ const handlers = createRoomHandlers({
   insightsOwners: settings.insightsOwners,
   accountCreatedAt: async uid => Date.parse((await auth.getUser(uid)).metadata.creationTime),
   networkLimits: settings.networkLimits,
+  usageCarryKey: email => createHmac('sha256', usageCarryKey.value()).update(email).digest('hex'),
 });
 
 const options = {
@@ -97,7 +104,8 @@ const LIMITED = { reportClientError: 2, checkEmailDomain: 2, countEvent: 3, insi
   saveOwnList: 2, saveMyPlaces: 2 };
 for (const name of CALLABLES) {
   const settingsFor = { ...options, ...(LIMITED[name] ? { maxInstances: LIMITED[name] } : {}) };
-  exports[name] = onCall(SEARCHING.includes(name) ? { ...settingsFor, ...SEARCH_OPTIONS } : settingsFor, handlers[name]);
+  exports[name] = onCall(SEARCHING.includes(name) ? { ...settingsFor, ...SEARCH_OPTIONS }
+    : CARRYING.includes(name) ? { ...settingsFor, secrets: [usageCarryKey] } : settingsFor, handlers[name]);
 }
 
 // Weekly removal of idle guest accounts; at this size weekly is plenty. No App Check or CORS: it runs as the scoped identity, which can manage

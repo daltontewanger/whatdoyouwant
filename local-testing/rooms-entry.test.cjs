@@ -41,14 +41,15 @@ test('production runs as its own scoped identity, without local origins', () => 
   assert.equal(endpoints.setNickname.max, 2);
   assert.equal(endpoints.countEvent.max, 3);
   assert.ok(endpoints.cleanUpIdleGuests, 'production keeps the weekly guest cleanup');
-  assert.deepEqual(endpoints.startRoom.secrets, ['HERE_API_KEY']);
+  assert.deepEqual(endpoints.startRoom.secrets, ['HERE_API_KEY', 'USAGE_CARRY_KEY']);
+  assert.deepEqual(endpoints.deleteAccount.secrets, ['USAGE_CARRY_KEY']);
   assert.deepEqual(endpoints.joinRoom.secrets, []);
   const source = require('node:fs').readFileSync(entry, 'utf8');
   const production = source.slice(source.indexOf("'what-do-you-want-8a404': {"));
   const productionSettings = production.slice(0, production.indexOf('},'));
   assert.ok(!productionSettings.includes('localhost'), 'no local origins in production');
   // Replay protection is a runtime option, so it doesn't show in the endpoint manifest.
-  assert.match(source, /const SEARCH_OPTIONS = \{ secrets: \[hereKey\], consumeAppCheckToken: true \};/);
+  assert.match(source, /const SEARCH_OPTIONS = \{ secrets: \[hereKey, usageCarryKey\], consumeAppCheckToken: true \};/);
   assert.match(source, /SEARCHING\.includes\(name\) \? \{ \.\.\.settingsFor, \.\.\.SEARCH_OPTIONS \}/);
   // Network limits refuse in both projects (checked against Cloud Run's request logs).
   assert.match(productionSettings, /networkLimits: 'enforce'/);
@@ -79,9 +80,12 @@ test('every staging callable runs as the scoped identity and requires App Check'
       revokeMember: 2, rotateJoinCode: 2, deleteAccount: 2, setNoTimer: 2, setNickname: 2, reportPlace: 2,
       saveOwnList: 2, saveMyPlaces: 2 };
     assert.equal(endpoint.maxInstances, limited[name] ?? 5, name);
-    // Only the two callables that search may read the HERE key.
+    // Only the two callables that search may read the HERE key; they and the
+    // two that read or write carried-over usage get its hashing key.
     const secrets = (endpoint.secretEnvironmentVariables ?? []).map(secret => secret.key);
-    assert.deepEqual(secrets, ['startRoom', 'createQuickPick'].includes(name) ? ['HERE_API_KEY'] : [], name);
+    const expected = ['startRoom', 'createQuickPick'].includes(name) ? ['HERE_API_KEY', 'USAGE_CARRY_KEY']
+      : ['liveSearchStatus', 'deleteAccount'].includes(name) ? ['USAGE_CARRY_KEY'] : [];
+    assert.deepEqual(secrets, expected, name);
   }
   const express = createRequire(require.resolve('../rooms/package.json'))('express');
   const app = express();

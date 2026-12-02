@@ -65,7 +65,10 @@ function createRoomHandlers({ db, FieldValue, Timestamp, HttpsError, deleteAuthU
   // When an account was created (ms), for the smaller allowance new accounts get.
   accountCreatedAt = async () => null,
   // Per-network limits: 'off', 'log' (count and log what would be refused) or 'enforce'.
-  networkLimits = 'off' }) {
+  networkLimits = 'off',
+  // Keyed hash of a normalized email, so weekly searches survive deleting an
+  // account and making a new one with the same address; null turns that off.
+  usageCarryKey = null }) {
   assertProvider(provider);
   if (!MODES.includes(networkLimits)) throw new Error(`Unknown network limit mode: ${networkLimits}`);
   const deny = () => { throw new HttpsError('permission-denied', 'Room action unavailable.'); };
@@ -74,6 +77,9 @@ function createRoomHandlers({ db, FieldValue, Timestamp, HttpsError, deleteAuthU
   const reportError = createClientErrorReporter({ now, logError, invalid });
   const metrics = createMetrics({ db, FieldValue, Timestamp, now, logError });
   const owners = new Set(insightsOwners);
+  // Only a verified address ties accounts together; anyone can type an unverified one.
+  const carryKeyOf = actor => (usageCarryKey && actor.emailVerified && actor.email
+    ? usageCarryKey(actor.email.trim().toLowerCase()) : null);
 
   function identity(request) {
     if (!request.auth?.uid) throw new HttpsError('unauthenticated', 'Sign in first.');
@@ -473,7 +479,8 @@ function createRoomHandlers({ db, FieldValue, Timestamp, HttpsError, deleteAuthU
       }
       await limit(actor.uid, 'start', 10, 60000);
       const { lists, shared } = await roomLists(roomId, use);
-      return generation.generateDeck({ uid: actor.uid, mode: 'room', targetId: roomId, search, lists,
+      return generation.generateDeck({ uid: actor.uid, carryKey: carryKeyOf(actor), mode: 'room', targetId: roomId,
+        search, lists,
         counts: { ...(use.favorites ? { roomsWithFavorites: 1 } : {}), ...(use.never ? { roomsWithNever: 1 } : {}) },
         target: {
         async check(tx) {
@@ -566,7 +573,8 @@ function createRoomHandlers({ db, FieldValue, Timestamp, HttpsError, deleteAuthU
       const places = (await placesRef(actor.uid).get()).data();
       const never = places?.useNever ? places.never.map(place => place.id) : [];
       const closed = (places?.closed ?? []).map(place => place.id);
-      return generation.generateDeck({ uid: actor.uid, mode: 'quickPick', targetId: quickPickId, search,
+      return generation.generateDeck({ uid: actor.uid, carryKey: carryKeyOf(actor), mode: 'quickPick',
+        targetId: quickPickId, search,
         lists: { never, closed }, target: {
         async check(tx) {
           const existing = await tx.get(ref);
@@ -698,7 +706,7 @@ function createRoomHandlers({ db, FieldValue, Timestamp, HttpsError, deleteAuthU
       input(request, {});
       await limit(actor.uid, 'status', 30, 60000);
       if (!authorize('create', actor)) return { eligible: false };
-      return { eligible: true, ...(await generation.allowance(actor.uid)) };
+      return { eligible: true, ...(await generation.allowance(actor.uid, carryKeyOf(actor))) };
     },
 
     // Whether this member votes without a card timer, for a screen reader or
@@ -1106,6 +1114,8 @@ function createRoomHandlers({ db, FieldValue, Timestamp, HttpsError, deleteAuthU
           await batch.commit();
         });
       }
+      // This week's searches carry on to a new account with the same email.
+      await generation.carryOver(actor.uid, carryKeyOf(actor));
       // Receipts, weekly usage and generation leases are tied to the person
       // only through a hash of their UID.
       for (const collection of ['_requests', 'usageWeeks', 'deckGenerations']) {
