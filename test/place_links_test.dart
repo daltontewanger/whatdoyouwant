@@ -161,4 +161,43 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
   }
+
+  testWidgets('the corner buttons sit wholly inside the card, so hovering '
+      'or tapping their top edge works', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 380,
+              child: PlaceCard(restaurant: place(), shareable: true),
+            ),
+          ),
+        ),
+      ),
+    );
+    // The stack clips what hangs past its edges and ignores taps there.
+    final card = tester.getRect(
+      find
+          .descendant(of: find.byType(PlaceCard), matching: find.byType(Stack))
+          .first,
+    );
+    for (final tip in ['Copy', 'Share']) {
+      final button = tester.getRect(
+        find.ancestor(
+          of: find.byTooltip(tip),
+          matching: find.byType(IconButton),
+        ),
+      );
+      expect(
+        card.top <= button.top && card.right >= button.right,
+        isTrue,
+        reason: '$tip at $button, card at $card',
+      );
+    }
+    // The icons still line up with the name, as before.
+    final name = tester.getRect(find.text('Demo Pizza'));
+    final copy = tester.getRect(find.byIcon(Icons.copy_rounded));
+    expect((copy.center.dy - name.center.dy).abs(), lessThan(12));
+  });
 }

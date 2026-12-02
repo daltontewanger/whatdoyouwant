@@ -687,8 +687,9 @@ void main() {
     },
   );
 
-  testWidgets('searched cards credit HERE; typed spots do not', (tester) async {
-    final credit = '© ${DateTime.now().year} HERE';
+  testWidgets('a searched deck credits HERE once under the timer; typed '
+      'spots do not', (tester) async {
+    final credit = 'Place details © ${DateTime.now().year} HERE';
     Widget swiping(List<Restaurant> restaurants) => app(
       FakeRoomBackend(),
       SwipeScreen(
@@ -702,7 +703,12 @@ void main() {
     );
     await tester.pumpWidget(swiping(deck));
     await tester.pump();
-    expect(find.text(credit), findsWidgets);
+    expect(find.text(credit), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text(credit)).dy,
+      greaterThan(tester.getBottomLeft(find.byTooltip('Vote Yes')).dy - 1),
+      reason: 'under the timer and vote buttons, not on the cards',
+    );
 
     await tester.pumpWidget(
       swiping([

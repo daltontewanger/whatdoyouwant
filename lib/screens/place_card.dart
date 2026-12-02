@@ -50,85 +50,91 @@ class PlaceCard extends StatelessWidget {
         color: theme.colorScheme.primary.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(18),
       ),
-      padding: const EdgeInsets.all(16),
+      // The corner buttons sit in the outer half of the padding, which lines
+      // their icons up with the name and keeps their hover circles inside
+      // the stack, where they are neither clipped nor dead to taps.
+      padding: const EdgeInsets.all(8),
       child: Stack(
         children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (restaurant.photoUrl case final photo?)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(12),
-                    child: AspectRatio(
-                      aspectRatio: 16 / 9,
-                      child: Image.network(
-                        photo,
-                        fit: BoxFit.cover,
-                        semanticLabel: 'Photo of ${restaurant.name}',
-                        // A photo that will not load leaves the card as it
-                        // would be without one.
-                        errorBuilder: (_, _, _) => const SizedBox.shrink(),
+          Padding(
+            padding: const EdgeInsets.all(8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (restaurant.photoUrl case final photo?)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: AspectRatio(
+                        aspectRatio: 16 / 9,
+                        child: Image.network(
+                          photo,
+                          fit: BoxFit.cover,
+                          semanticLabel: 'Photo of ${restaurant.name}',
+                          // A photo that will not load leaves the card as it
+                          // would be without one.
+                          errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                        ),
                       ),
                     ),
                   ),
-                ),
-              Padding(
-                // Room beside the name for the corner buttons, so a long name
-                // wraps instead of running under them.
-                padding: EdgeInsets.only(
-                  right: (menu == null ? 0 : 36) + (shareable ? 84 : 0),
-                ),
-                child: Text(
-                  restaurant.name,
-                  style: theme.textTheme.headlineSmall!.copyWith(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 24,
+                Padding(
+                  // Room beside the name for the corner buttons, so a long name
+                  // wraps instead of running under them.
+                  padding: EdgeInsets.only(
+                    right: (menu == null ? 0 : 36) + (shareable ? 84 : 0),
+                  ),
+                  child: Text(
+                    restaurant.name,
+                    style: theme.textTheme.headlineSmall!.copyWith(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 24,
+                    ),
                   ),
                 ),
-              ),
-              if (restaurant.foodLabels.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                FoodChips(labels: restaurant.foodLabels, expandable: true),
-              ],
-              if (restaurant.address.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Text(restaurant.address, style: theme.textTheme.bodyLarge),
-              ],
-              if (restaurant.note case final typed?) ...[
-                const SizedBox(height: 4),
-                Text(
-                  typed,
-                  style: theme.textTheme.bodyMedium!.copyWith(
-                    fontStyle: FontStyle.italic,
+                if (restaurant.foodLabels.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  FoodChips(labels: restaurant.foodLabels, expandable: true),
+                ],
+                if (restaurant.address.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(restaurant.address, style: theme.textTheme.bodyLarge),
+                ],
+                if (restaurant.note case final typed?) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    typed,
+                    style: theme.textTheme.bodyMedium!.copyWith(
+                      fontStyle: FontStyle.italic,
+                    ),
                   ),
-                ),
+                ],
+                if (!restaurant.userEntered || note != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    [
+                      if (!restaurant.userEntered) 'Distance: $distance',
+                      if (note case final note?) note,
+                    ].join(' · '),
+                    style: theme.textTheme.bodyMedium!.copyWith(color: inkSoft),
+                  ),
+                ],
+                if (DietaryNote.textFor(restaurant.dietary) != null) ...[
+                  const SizedBox(height: 8),
+                  DietaryNote(dietary: restaurant.dietary),
+                ],
+                if (child case final child?) ...[
+                  const SizedBox(height: 16),
+                  child,
+                ],
               ],
-              if (!restaurant.userEntered || note != null) ...[
-                const SizedBox(height: 4),
-                Text(
-                  [
-                    if (!restaurant.userEntered) 'Distance: $distance',
-                    if (note case final note?) note,
-                  ].join(' · '),
-                  style: theme.textTheme.bodyMedium!.copyWith(color: inkSoft),
-                ),
-              ],
-              if (DietaryNote.textFor(restaurant.dietary) != null) ...[
-                const SizedBox(height: 8),
-                DietaryNote(dietary: restaurant.dietary),
-              ],
-              if (child case final child?) ...[
-                const SizedBox(height: 16),
-                child,
-              ],
-            ],
+            ),
           ),
           if (menu != null || shareable)
             Positioned(
-              top: -8,
-              right: -8,
+              top: 0,
+              right: 0,
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -243,7 +249,7 @@ class PlaceCredit extends StatelessWidget {
           ? 'Made-up places for the demo'
           : 'Place details $notice';
 
-  /// Just the notice, for each card while voting, or null in the demo.
+  /// Just the notice, or null in the demo.
   static String? shortFor(BuildContext context) =>
       _inDemo(context) ? null : notice;
 

@@ -399,9 +399,24 @@ class SwipeScreenState extends State<SwipeScreen> {
                 ) +
                 16;
     final votes = math.max(64.0, timer);
+    final credit = switch (_credit(context)) {
+      final text? =>
+        4 + _textHeight(text, PlaceCredit.styleOf(context), width, scaler),
+      null => 0.0,
+    };
     double rest(bool tight) {
       final gaps = tight ? 14 * 2 + 10 + 10 : 30 * 2 + 28 + 20;
-      return gaps + title(tight) + 4 + help + count + 2 + votes + 8 + 8 + 4;
+      return gaps +
+          title(tight) +
+          4 +
+          help +
+          count +
+          2 +
+          votes +
+          8 +
+          credit +
+          8 +
+          4;
     }
 
     final need = _cardNeed(context, width);
@@ -412,6 +427,14 @@ class SwipeScreenState extends State<SwipeScreen> {
     final room = screen.height - rest(true);
     return (card: math.max(need, math.min(preferred, room)), tight: true);
   }
+
+  // HERE's notice, once under the timer rather than on every card. Decks of
+  // typed spots and the demo's made-up places have nothing from HERE.
+  String? _credit(BuildContext context) =>
+      PlaceCredit.shortFor(context) != null &&
+              swipeOptions.any((r) => r.votable && !r.userEntered)
+          ? PlaceCredit.textFor(context)
+          : null;
 
   List<Widget> get _cardWidgets {
     return swipeOptions.indexed.map((entry) {
@@ -493,23 +516,6 @@ class SwipeScreenState extends State<SwipeScreen> {
                 ],
               ),
             ),
-            // HERE's notice sits in the card's top padding, so it costs the
-            // card no height. Typed spots have nothing from HERE in them.
-            if (!restaurant.userEntered)
-              if (PlaceCredit.shortFor(context) case final notice?)
-                Positioned(
-                  top: 6,
-                  left: 48,
-                  right: 48,
-                  child: Text(
-                    notice,
-                    textAlign: TextAlign.center,
-                    maxLines: 1,
-                    style: PlaceCredit.styleOf(
-                      context,
-                    ).copyWith(fontSize: 11, height: 1.1),
-                  ),
-                ),
             if (favorite || never)
               Positioned(top: 8, right: 8, child: ListBadge(never: never)),
             if (canMark) ...[
@@ -840,6 +846,15 @@ class SwipeScreenState extends State<SwipeScreen> {
                                       ),
                                     ),
 
+                                  if (_credit(context) case final credit?)
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 4),
+                                      child: Text(
+                                        credit,
+                                        textAlign: TextAlign.center,
+                                        style: PlaceCredit.styleOf(context),
+                                      ),
+                                    ),
                                   const SizedBox(height: 8),
                                 ],
                               ),
