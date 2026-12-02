@@ -1,15 +1,15 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:google_fonts/google_fonts.dart';
 
-/// Baloo 2 ships inside the app (assets/google_fonts), so the app never
-/// downloads it from Google's servers at runtime.
+/// The app's typeface, bundled in pubspec.yaml.
+const String appFont = 'Baloo2';
+
+/// Lists Baloo 2's licence on the app's licences page.
 void useBundledFonts() {
-  GoogleFonts.config.allowRuntimeFetching = false;
   LicenseRegistry.addLicense(() async* {
-    final license = await rootBundle.loadString('assets/google_fonts/OFL.txt');
-    yield LicenseEntryWithLineBreaks(['google_fonts'], license);
+    final license = await rootBundle.loadString('assets/fonts/OFL.txt');
+    yield LicenseEntryWithLineBreaks(['Baloo 2'], license);
   });
 }
 
@@ -34,6 +34,7 @@ final Color screenBackground = Color.alphaBlend(
 
 final ThemeData appTheme = ThemeData(
   brightness: Brightness.light,
+  fontFamily: appFont,
   primaryColor: primaryGreen,
   colorScheme: ColorScheme.fromSeed(
     seedColor: brandGreen,
@@ -48,21 +49,24 @@ final ThemeData appTheme = ThemeData(
     backgroundColor: primaryGreen,
     foregroundColor: Colors.white,
     elevation: 1,
-    titleTextStyle: GoogleFonts.baloo2(
+    titleTextStyle: TextStyle(
+      fontFamily: appFont,
       fontWeight: FontWeight.w800,
       fontSize: 22,
       color: Colors.white,
     ),
   ),
-  textTheme: GoogleFonts.baloo2TextTheme().copyWith(
-    bodyLarge: GoogleFonts.baloo2(color: Color(0xFF222222)),
-    bodyMedium: GoogleFonts.baloo2(color: Color(0xFF222222)),
-    headlineMedium: GoogleFonts.baloo2(
+  textTheme: TextTheme(
+    bodyLarge: TextStyle(fontFamily: appFont, color: Color(0xFF222222)),
+    bodyMedium: TextStyle(fontFamily: appFont, color: Color(0xFF222222)),
+    headlineMedium: TextStyle(
+      fontFamily: appFont,
       color: primaryGreen,
       fontWeight: FontWeight.bold,
       fontSize: 24,
     ),
-    titleLarge: GoogleFonts.baloo2(
+    titleLarge: TextStyle(
+      fontFamily: appFont,
       color: primaryGreen,
       fontWeight: FontWeight.bold,
       fontSize: 20,
@@ -72,7 +76,7 @@ final ThemeData appTheme = ThemeData(
     style: ElevatedButton.styleFrom(
       backgroundColor: primaryGreen,
       foregroundColor: Colors.white,
-      textStyle: GoogleFonts.baloo2(fontWeight: FontWeight.w600),
+      textStyle: TextStyle(fontFamily: appFont, fontWeight: FontWeight.w600),
       padding: EdgeInsets.symmetric(vertical: 14, horizontal: 32),
       shape: StadiumBorder(),
       elevation: 2,
@@ -82,7 +86,10 @@ final ThemeData appTheme = ThemeData(
   textButtonTheme: TextButtonThemeData(
     style: TextButton.styleFrom(
       foregroundColor: primaryGreen,
-      textStyle: GoogleFonts.baloo2(decoration: TextDecoration.underline),
+      textStyle: TextStyle(
+        fontFamily: appFont,
+        decoration: TextDecoration.underline,
+      ),
     ),
   ),
   cardTheme: CardThemeData(
@@ -100,7 +107,7 @@ final ThemeData appTheme = ThemeData(
       borderRadius: BorderRadius.circular(12),
       borderSide: BorderSide(color: primaryGreen, width: 2),
     ),
-    labelStyle: GoogleFonts.baloo2(color: primaryGreen),
-    floatingLabelStyle: GoogleFonts.baloo2(color: primaryGreen),
+    labelStyle: TextStyle(fontFamily: appFont, color: primaryGreen),
+    floatingLabelStyle: TextStyle(fontFamily: appFont, color: primaryGreen),
   ),
 );

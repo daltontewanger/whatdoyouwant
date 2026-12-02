@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
+import '../themes/main_theme.dart' show appFont;
 
 /// The app's speech-bubble icons: soft pastel bubbles with a deeper edge
 /// underneath and no outline, the "tail" a less rounded corner pointing
@@ -112,7 +112,8 @@ class _BubblePainter extends CustomPainter {
     final painter = TextPainter(
       text: TextSpan(
         text: word,
-        style: GoogleFonts.baloo2(
+        style: TextStyle(
+          fontFamily: appFont,
           color: glyph.ink,
           fontSize: word.length > 2 ? 54 : 60,
           fontWeight: FontWeight.w800,

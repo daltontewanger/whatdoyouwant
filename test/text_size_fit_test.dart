@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_card_swiper/flutter_card_swiper.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:whatdoyouwant/models/user.dart';
 import 'package:whatdoyouwant/screens/button_pair.dart';
@@ -20,8 +19,6 @@ import 'support/fakes.dart';
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
-    // The bundled fonts, never a download.
-    GoogleFonts.config.allowRuntimeFetching = false;
   });
 
   Widget withTextSize(double size, Widget home) {
@@ -175,17 +172,17 @@ void main() {
 }
 
 Future<void> _loadAppFont() async {
-  const files = {
-    'Baloo2_regular': 'Baloo2-Regular.ttf',
-    'Baloo2_500': 'Baloo2-Medium.ttf',
-    'Baloo2_600': 'Baloo2-SemiBold.ttf',
-    'Baloo2_700': 'Baloo2-Bold.ttf',
-    'Baloo2_800': 'Baloo2-ExtraBold.ttf',
-  };
-  for (final MapEntry(key: family, value: file) in files.entries) {
-    await (FontLoader(family)
-      ..addFont(rootBundle.load('assets/google_fonts/$file'))).load();
+  final baloo = FontLoader(appFont);
+  for (final file in [
+    'Baloo2-Regular.ttf',
+    'Baloo2-Medium.ttf',
+    'Baloo2-SemiBold.ttf',
+    'Baloo2-Bold.ttf',
+    'Baloo2-ExtraBold.ttf',
+  ]) {
+    baloo.addFont(rootBundle.load('assets/fonts/$file'));
   }
+  await baloo.load();
 }
 
 /// Like newer Android: big text grows by less than small text.
