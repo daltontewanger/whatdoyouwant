@@ -80,7 +80,14 @@ const deckOf = async roomId => {
   return (await db.doc(`restaurantDecks/${deckId}`).get()).data();
 };
 beforeEach(async () => {
-  const response = await fetch(`http://127.0.0.1:8080/emulator/v1/projects/${PROJECT}/databases/(default)/documents`, { method: 'DELETE' });
+  // The emulator answers 409 while a write from the previous test is still
+  // settling (a background lease or refund), so give it a moment and retry.
+  let response;
+  for (let attempt = 0; attempt < 10; attempt++) {
+    response = await fetch(`http://127.0.0.1:8080/emulator/v1/projects/${PROJECT}/databases/(default)/documents`, { method: 'DELETE' });
+    if (response.status !== 409) break;
+    await new Promise(resolve => setTimeout(resolve, 200));
+  }
   assert.equal(response.status, 200);
   // Test accounts are minutes old; the new-account allowance has its own tests here and in quota.test.cjs.
   await db.doc('config/liveSearch').set({ enabled: true, weeklyCaps: { free: 20 }, monthlyCallStop: 3500,
