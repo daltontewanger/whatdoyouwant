@@ -518,7 +518,10 @@ class _RoomScreenState extends State<RoomScreen> with SearchStarter {
                                         style: const TextStyle(
                                           fontSize: 30,
                                           color: Colors.black,
-                                          fontWeight: FontWeight.w900,
+                                          // Bold rather than the heaviest weight:
+                                          // black and widely spaced, it reads
+                                          // heavier than the green headings.
+                                          fontWeight: FontWeight.w700,
                                           letterSpacing: 3,
                                         ),
                                       ),
