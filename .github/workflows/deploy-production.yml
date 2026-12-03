@@ -88,3 +88,12 @@ jobs:
           npm run deploy:production -- --confirm what-do-you-want-8a404
           ${{ inputs.only != 'all' && format('--only {0}', inputs.only) || '' }}
           ${{ inputs.dry_run && '--dry-run' || '' }}
+
+      # The SHA-256 of every file the run sent, kept with the run.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: success()
+        with:
+          name: release-hashes-${{ github.sha }}
+          path: build/release/hashes.txt
+          if-no-files-found: error
+          retention-days: 90
