@@ -42,7 +42,7 @@ beforeEach(async () => {
 after(() => db.terminate());
 
 test('contract: only verified registered identities create and initiate host searches', () => {
-  const room = { creator: 'host', status: 'lobby', expiresAt: Date.now()+10000 };
+  const room = { creator: 'host', status: 'lobby', expiresAt: Date.now() + 2 * 3600000 };
   for (const provider of ['password', 'google.com', 'apple.com']) {
     const host = { uid: 'host', provider, emailVerified: true };
     assert.equal(authorize('create', host), true);
@@ -58,13 +58,17 @@ test('contract: only verified registered identities create and initiate host sea
 });
 test('contract: anonymous guests can join a live lobby; closed/expired rooms and missing identity fail', () => {
   const guest = { uid: 'guest', provider: 'anonymous' };
-  const room = { status: 'lobby', expiresAt: Date.now()+10000 };
+  const room = { status: 'lobby', expiresAt: Date.now() + 2 * 3600000 };
   assert.equal(authorize('join', guest, room), true);
   assert.equal(authorize('join', null, room), false);
   for (const status of ['voting', 'closed']) assert.equal(authorize('join', guest, { ...room, status }), false);
   assert.equal(authorize('join', guest, { ...room, expiresAt: 0 }), false);
   assert.equal(authorize('join', guest, { status: 'lobby' }), false);
   assert.equal(authorize('join', guest, { ...room, expiresAt: 'tomorrow' }), false);
+  // The last hour of a room's life is for voting; the lobby has closed by then.
+  assert.equal(authorize('join', guest, { ...room, expiresAt: Date.now() + 59 * 60000 }), false);
+  const host = { uid: 'host', provider: 'password', emailVerified: true };
+  assert.equal(authorize('start', host, { ...room, creator: 'host', expiresAt: Date.now() + 59 * 60000 }, true), false);
 });
 test('members read their room and deck; outsiders and unauthenticated callers cannot', async () => {
   for (const uid of ['host', 'guest']) assert.equal(await request('/rooms/ROOM', 'GET', undefined, uid), 200);

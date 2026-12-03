@@ -1,7 +1,7 @@
 // Room callables shared by the deployed codebase and the local emulator entry.
 // Firebase modules are injected so each entry can supply its own copies.
 const { randomBytes, randomInt, createHash } = require('node:crypto');
-const { authorize, isRegistered } = require('./authorization');
+const { authorize, isRegistered, LOBBY_MS, AFTER_LOBBY_MS } = require('./authorization');
 const { createMetrics, roomCounts, parseRange, monthOf, CLIENT_EVENTS, PLATFORMS } = require('./metrics');
 const { parseSearchRequest, InvalidSearchRequest, UnknownZip } = require('./search/request');
 const { assertProvider } = require('./search/provider');
@@ -16,7 +16,7 @@ const { parseReport, reportable, InvalidReport, KINDS, REPORT_WINDOW_MS, HIDDEN_
   REPORTS_TO_HIDE } = require('./place-reports');
 const { parseNickname, InvalidNickname, BlockedNickname } = require('./nickname');
 
-const ROOM_TTL_MS = 24 * 3600000;
+const ROOM_TTL_MS = LOBBY_MS + AFTER_LOBBY_MS;
 const VOTING_WINDOW_MS = 30 * 60000;
 // Calls per network per minute on one server instance, across every callable.
 const NETWORK_CALLS_PER_MINUTE = 120;
@@ -412,7 +412,7 @@ function createRoomHandlers({ db, FieldValue, Timestamp, HttpsError, deleteAuthU
             roster: { [seat]: { name, host: true } }, createdAt: FieldValue.serverTimestamp(), expiresAt });
           tx.create(room.collection('members').doc(actor.uid), { uid: actor.uid, active: true, seat,
             joinedAt: FieldValue.serverTimestamp(), expiresAt });
-          tx.create(codeRef(joinCode), { roomId, expiresAt });
+          tx.create(codeRef(joinCode), { roomId, expiresAt: expiry(LOBBY_MS) });
           tx.create(receipt, { roomId, uidHash: digest(actor.uid), expiresAt: expiry(RECEIPT_TTL_MS) });
           return { roomId, joinCode };
         });
@@ -930,10 +930,12 @@ function createRoomHandlers({ db, FieldValue, Timestamp, HttpsError, deleteAuthU
         const joinCode = newJoinCode();
         const rotated = await db.runTransaction(async tx => {
           const { room, snapshot, state } = await memberView(tx, roomId, actor.uid);
-          if (state.creator !== actor.uid || state.status !== 'lobby') deny();
+          if (state.creator !== actor.uid || state.status !== 'lobby' || state.expiresAt - AFTER_LOBBY_MS <= now()) deny();
           if ((await tx.get(codeRef(joinCode))).exists) return null;
           if (state.joinCode) tx.delete(codeRef(state.joinCode));
-          tx.create(codeRef(joinCode), { roomId, expiresAt: snapshot.data().expiresAt });
+          // The code stops working when the lobby does.
+          tx.create(codeRef(joinCode), { roomId,
+            expiresAt: Timestamp.fromMillis(snapshot.data().expiresAt.toMillis() - AFTER_LOBBY_MS) });
           tx.update(room, { joinCode });
           return { roomId, joinCode };
         });

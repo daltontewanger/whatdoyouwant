@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
@@ -365,41 +366,48 @@ class CallableRoomBackend implements RoomBackend {
 
     refresh = () => apply(roomData);
 
+    // Takes the server's view of the room, for when the listener is behind
+    // or has failed.
+    void useServerView(Map<String, dynamic> view) {
+      final room = Map<String, dynamic>.from(view['room'] as Map);
+      final endsAt = room['votingEndsAt'] as num?;
+      ahead = {
+        'status': room['status'],
+        'creator': room['creator'],
+        'memberCount': room['memberCount'],
+        'untimed': room['untimed'] == true,
+        'deckId': room['deckId'],
+        'votingEndsAt':
+            endsAt == null
+                ? null
+                : Timestamp.fromMillisecondsSinceEpoch(endsAt.toInt()),
+        'expiresAt': Timestamp.fromMillisecondsSinceEpoch(
+          (room['expiresAt'] as num).toInt(),
+        ),
+        if (room['status'] == 'closed') 'results': view['results'],
+      };
+      // The deck comes with the answer, so nothing waits on another read.
+      final cards = view['deck'];
+      if (cards is Map && deck.isEmpty) {
+        deck = deckRestaurants(Map<String, dynamic>.from(cards));
+        deckLoader.markLoaded();
+      }
+      // Before any snapshot, the server's view is all there is.
+      apply(roomData ?? ahead);
+    }
+
+    Future<Map<String, dynamic>> askServer() =>
+        _call('roomResults', {'roomId': roomId, 'view': 'room'});
+
     backstop = RoomBackstop(
-      ask: () => _call('roomResults', {'roomId': roomId, 'view': 'room'}),
+      ask: askServer,
       // Voting without the cards is still the lobby as far as the screen
       // goes, so a deck read that stalls is caught up too.
       shown: () {
         final status = roomData?['status'] as String?;
         return status == 'voting' && deck.isEmpty ? 'lobby' : status;
       },
-      onAhead: (view) {
-        final room = Map<String, dynamic>.from(view['room'] as Map);
-        final endsAt = room['votingEndsAt'] as num?;
-        ahead = {
-          'status': room['status'],
-          'creator': room['creator'],
-          'memberCount': room['memberCount'],
-          'untimed': room['untimed'] == true,
-          'deckId': room['deckId'],
-          'votingEndsAt':
-              endsAt == null
-                  ? null
-                  : Timestamp.fromMillisecondsSinceEpoch(endsAt.toInt()),
-          'expiresAt': Timestamp.fromMillisecondsSinceEpoch(
-            (room['expiresAt'] as num).toInt(),
-          ),
-          if (room['status'] == 'closed') 'results': view['results'],
-        };
-        // The deck comes with the answer, so nothing waits on another read.
-        final cards = view['deck'];
-        if (cards is Map && deck.isEmpty) {
-          deck = deckRestaurants(Map<String, dynamic>.from(cards));
-          deckLoader.markLoaded();
-        }
-        // Before any snapshot, the server's view is all there is.
-        apply(roomData ?? ahead);
-      },
+      onAhead: useServerView,
       // Reconnecting makes Firestore resend the room as it is now.
       reconnect: () async {
         await _db.disableNetwork();
@@ -407,42 +415,75 @@ class CallableRoomBackend implements RoomBackend {
       },
     );
 
+    late final ListenerRecovery recovery;
+    void listen() {
+      subscriptions.add(
+        room.snapshots().listen((snapshot) {
+          recovery.recovered();
+          apply(snapshot.data());
+        }, onError: (Object _) => recovery.failed()),
+      );
+      // Only this person's own membership is readable; it says which seat
+      // on the roster is theirs. Without it the roster just has no "you".
+      subscriptions.add(
+        room.collection('members').doc(_uid).snapshots().listen((snapshot) {
+          mySeat = snapshot.data()?['seat'] as String?;
+          emit();
+        }, onError: (Object _) {}),
+      );
+      subscriptions.add(
+        room.collection('votes/$_uid/ballot').snapshots().listen((snapshot) {
+          myVotes = {for (final doc in snapshot.docs) doc.id};
+          // A last vote can mean waiting for results now.
+          refresh();
+        }, onError: (Object _) => recovery.failed()),
+      );
+    }
+
+    recovery = ListenerRecovery(
+      ask: askServer,
+      // The server answers "permission denied" for a room that has expired,
+      // been cleared away or was never this person's.
+      isGone:
+          (error) =>
+              error is FirebaseFunctionsException &&
+              (error.code == 'permission-denied' || error.code == 'not-found'),
+      onView: useServerView,
+      relisten: () async {
+        final failed = [...subscriptions];
+        subscriptions.clear();
+        for (final subscription in failed) {
+          await subscription.cancel();
+        }
+        if (!controller.isClosed) listen();
+      },
+      onGone: () {
+        if (!controller.isClosed) controller.addError(const RoomUnavailable());
+      },
+    );
+
     controller = StreamController<RoomState>(
       onListen: () async {
-        try {
-          await _ready();
-        } catch (error) {
-          if (!controller.isClosed) controller.addError(error);
-          return;
+        // A browser just reopened may take a few tries to pass the bot check
+        // and sign back in; that alone says nothing about the room.
+        for (var wait = 1; ; wait = math.min(wait * 2, 30)) {
+          try {
+            await _ready();
+            break;
+          } catch (_) {
+            if (controller.isClosed) return;
+            await Future<void>.delayed(Duration(seconds: wait));
+            if (controller.isClosed) return;
+          }
         }
-        if (controller.isClosed) return;
         // Until the listener's first snapshot, the backstop is the only way
         // to learn the room if the live connection is slow from the start.
         backstop.start();
-        subscriptions.add(
-          room.snapshots().listen(
-            (snapshot) => apply(snapshot.data()),
-            onError: controller.addError,
-          ),
-        );
-        // Only this person's own membership is readable; it says which seat
-        // on the roster is theirs. Without it the roster just has no "you".
-        subscriptions.add(
-          room.collection('members').doc(_uid).snapshots().listen((snapshot) {
-            mySeat = snapshot.data()?['seat'] as String?;
-            emit();
-          }, onError: (Object _) {}),
-        );
-        subscriptions.add(
-          room.collection('votes/$_uid/ballot').snapshots().listen((snapshot) {
-            myVotes = {for (final doc in snapshot.docs) doc.id};
-            // A last vote can mean waiting for results now.
-            refresh();
-          }, onError: controller.addError),
-        );
+        listen();
       },
       onCancel: () async {
         backstop.stop();
+        recovery.stop();
         for (final subscription in subscriptions) {
           await subscription.cancel();
         }

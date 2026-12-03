@@ -4,10 +4,11 @@
 // Every run needs the owner's approval. Uses the Firebase CLI login of whoever
 // runs it, or the "Deploy to production" workflow's federated identity; no key
 // files are involved.
-import { existsSync, readFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { manifest, releaseParts } from './release-hashes.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PRODUCTION = 'what-do-you-want-8a404';
@@ -67,6 +68,17 @@ const actualCli = JSON.parse(readFileSync(join(root, 'node_modules/firebase-tool
 if (actualCli !== expectedCli) throw new Error(`Expected Firebase CLI ${expectedCli}; found ${actualCli}. Run npm ci.`);
 
 const targets = only ? TARGETS[only] : `${TARGETS.site},${TARGETS.backend}`;
+
+// What this run sends, hashed before it goes; the workflow keeps the file with the run.
+const git = gitArgs => spawnSync('git', gitArgs, { cwd: root, encoding: 'utf8' }).stdout.trim();
+const hashes = join(root, 'build/release/hashes.txt');
+mkdirSync(dirname(hashes), { recursive: true });
+writeFileSync(hashes, manifest(root, releaseParts({ site: deploysSite, functions: deploysBackend }), [
+  `${dryRun ? 'Dry run' : 'Deploy'} to ${PRODUCTION}: ${targets}`,
+  `Commit ${git(['rev-parse', 'HEAD'])}${git(['status', '--porcelain', '--untracked-files=no']) ? ' with local changes' : ''}`,
+  `Firebase CLI ${actualCli}, ${new Date().toISOString()}`,
+]));
+console.log(`\nRelease hashes written to ${relative(root, hashes)}.`);
 step(dryRun ? `Dry run against ${PRODUCTION}` : `Deploy to ${PRODUCTION}`, process.execPath, [cli, 'deploy',
   '--config', 'firebase.production.json', '--project', PRODUCTION, '--only', targets, '--non-interactive',
   ...(dryRun ? ['--dry-run'] : [])]);

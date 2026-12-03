@@ -182,3 +182,34 @@ test('the site notice is checked, shows only between its dates, and links within
   assert.throws(bad({ message: 'x'.repeat(241) }), /message/);
   assert.throws(() => parseNotice({}), /notice/);
 });
+
+test('release hashes cover every file sent, skipping what the functions upload leaves out', async () => {
+  const os = require('node:os');
+  const crypto = require('node:crypto');
+  const { manifest, releaseParts } = await import('../scripts/release-hashes.mjs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'release-'));
+  try {
+    const write = (file, text) => {
+      fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+      fs.writeFileSync(path.join(root, file), text);
+    };
+    write('build/hosting/index.html', '<p>hi</p>');
+    write('build/hosting/app/main.dart.js', 'main()');
+    write('rooms/index.js', 'exports.a = 1;');
+    write('rooms/search/here.js', 'here');
+    write('rooms/node_modules/x/index.js', 'skip');
+    write('rooms/search/node_modules/y.js', 'skip');
+    write('rooms/.env.local', 'skip');
+    const text = manifest(root, releaseParts({ site: true, functions: true }), ['Commit abc']);
+    const sha = value => crypto.createHash('sha256').update(value).digest('hex');
+    assert.match(text, /^# Commit abc\n/);
+    assert.ok(text.includes(`${sha('main()')}  build/hosting/app/main.dart.js`));
+    assert.ok(text.includes(`${sha('here')}  rooms/search/here.js`));
+    assert.equal(text.match(/^[0-9a-f]{64}  /gm).length, 4);
+    assert.ok(!text.includes('node_modules') && !text.includes('.local'));
+    const backendOnly = manifest(root, releaseParts({ site: false, functions: true }));
+    assert.ok(!backendOnly.includes('build/hosting'));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

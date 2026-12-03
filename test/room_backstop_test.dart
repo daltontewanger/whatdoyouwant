@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:whatdoyouwant/services/room_backstop.dart';
 
@@ -114,5 +116,66 @@ void main() {
     expect(roomStage('lobby'), lessThan(roomStage('voting')));
     expect(roomStage('voting'), lessThan(roomStage('closed')));
     expect(roomStage(null), roomStage('lobby'));
+  });
+
+  group('a failed listener', () {
+    ListenerRecovery recovery({
+      required Future<Map<String, dynamic>> Function() ask,
+      required List<String> events,
+    }) => ListenerRecovery(
+      ask: ask,
+      isGone: (error) => error == 'gone',
+      onView: (view) => events.add('view ${view['status']}'),
+      relisten: () => events.add('relisten'),
+      onGone: () => events.add('gone'),
+      waits: const [tick],
+    );
+
+    test(
+      'is not taken as a closed room while the server still has it',
+      () async {
+        final events = <String>[];
+        final watcher = recovery(
+          ask: () async => {'status': 'lobby'},
+          events: events,
+        );
+        await watcher.failed();
+        expect(events, ['view lobby', 'relisten']);
+      },
+    );
+
+    test('ends the room only when the server says it is gone', () async {
+      final events = <String>[];
+      final watcher = recovery(ask: () async => throw 'gone', events: events);
+      await watcher.failed();
+      await watcher.failed();
+      expect(events, ['gone'], reason: 'said once, and nothing after');
+    });
+
+    test('keeps asking while the server cannot be reached', () async {
+      final events = <String>[];
+      var tries = 0;
+      final watcher = recovery(
+        ask: () async {
+          if (++tries < 3) throw 'unavailable';
+          return {'status': 'voting'};
+        },
+        events: events,
+      );
+      await watcher.failed();
+      expect(tries, 3);
+      expect(events, ['view voting', 'relisten']);
+    });
+
+    test('does nothing more once the room is no longer watched', () async {
+      final events = <String>[];
+      final asked = Completer<Map<String, dynamic>>();
+      final watcher = recovery(ask: () => asked.future, events: events);
+      final running = watcher.failed();
+      watcher.stop();
+      asked.complete({'status': 'lobby'});
+      await running;
+      expect(events, isEmpty);
+    });
   });
 }
