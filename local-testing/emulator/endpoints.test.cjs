@@ -100,7 +100,7 @@ test('rooms: verified host creates with a short code; guest joins, reads and vot
   assert.match(roomId, /^[A-F0-9]{24}$/);
   assert.match(joinCode, /^[A-HJKMNP-Z2-9]{6}$/);
   const expiresIn = (await expiryOf(roomId)).toMillis() - Date.now();
-  assert.ok(expiresIn > 23.9 * 3600000 && expiresIn <= 24 * 3600000, 'rooms live for 24 hours');
+  assert.ok(expiresIn > 8.9 * 3600000 && expiresIn <= 9 * 3600000, 'an 8-hour lobby, then an hour to vote');
   assert.equal((await readRoom(roomId, guest)).status, 403);
   // Codes are typed by people, so case, spaces and hyphens are forgiven.
   const typed = `${joinCode.slice(0, 3).toLowerCase()}-${joinCode.slice(3)}`;
@@ -695,6 +695,29 @@ function later(minutes) {
     email_verified: true } }, data });
 }
 const AUTO = { auto: { booleanValue: true } };
+
+test('lobby: a room can be joined and started for 8 hours; the hour after is only for voting', async () => {
+  const host = await user(true, true); const guest = await user(); const late = await user();
+  const { roomId, joinCode } = await room(host);
+  assert.equal((await join(joinCode, guest)).status, 200);
+  const roomExpiry = (await expiryOf(roomId)).toMillis();
+  const code = (await db.doc(`roomCodes/${joinCode}`).get()).data();
+  assert.equal(code.expiresAt.toMillis(), roomExpiry - 3600000, 'the code stops working with the lobby');
+  const refusal = promise => promise.then(() => 'allowed', error => error.code);
+  const spots = [{ id: 'pho-1', name: 'Pho Real' }, { id: 'taco-2', name: 'Taco Truck' }];
+
+  const after = later(8 * 60 + 1);
+  assert.equal(await refusal(after('joinRoom', late, { joinCode })), 'permission-denied');
+  assert.equal((await after('joinRoom', guest, { roomId })).roomId, roomId, 'members already in can reconnect');
+  assert.equal(await refusal(after('rotateJoinCode', host, { roomId })), 'permission-denied');
+  assert.equal(await refusal(after('startRoomFromList', host, { roomId, spots })), 'permission-denied');
+
+  // Started at the last minute, the whole voting window still fits.
+  const started = await later(8 * 60 - 1)('startRoomFromList', host, { roomId, spots });
+  assert.equal(started.roomId, roomId);
+  const stored = (await db.doc(`rooms/${roomId}`).get()).data();
+  assert.ok(stored.votingEndsAt.toMillis() <= stored.expiresAt.toMillis() - 30 * 60000);
+});
 
 test('away: timer No votes do not count as taking part; 3 minutes without a tap counts a member out', async () => {
   const host = await user(true, true); const guest = await user();
