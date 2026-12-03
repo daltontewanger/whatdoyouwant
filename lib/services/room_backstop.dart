@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 /// How far along a room is; a room only ever moves forward.
 int roomStage(String? status) => switch (status) {
@@ -80,4 +81,83 @@ class RoomBackstop {
       _checking = false;
     }
   }
+}
+
+/// Added to a room's stream once the server confirms the room is gone for
+/// this person: closed and cleared away, expired, or not theirs.
+class RoomUnavailable implements Exception {
+  const RoomUnavailable();
+
+  @override
+  String toString() => 'RoomUnavailable';
+}
+
+/// Works out what a failed live listener means. A failure on its own is not
+/// proof the room is gone: right after a browser restart the first reads can
+/// fail while the bot check and the network warm up. So the server, which
+/// knows, is asked; only its "no" ends the room ([onGone]). Any other answer
+/// is used ([onView]) and the listener is started again ([relisten]), and a
+/// failed question is asked again after a growing wait.
+class ListenerRecovery {
+  ListenerRecovery({
+    required this.ask,
+    required this.isGone,
+    required this.onView,
+    required this.relisten,
+    required this.onGone,
+    this.waits = const [
+      Duration(seconds: 2),
+      Duration(seconds: 5),
+      Duration(seconds: 15),
+      Duration(seconds: 30),
+    ],
+  });
+
+  final Future<Map<String, dynamic>> Function() ask;
+  final bool Function(Object error) isGone;
+  final void Function(Map<String, dynamic> view) onView;
+  final void Function() relisten;
+  final void Function() onGone;
+  final List<Duration> waits;
+
+  int _failures = 0;
+  bool _recovering = false;
+  bool _stopped = false;
+
+  /// A listener reported an error.
+  Future<void> failed() async {
+    if (_recovering || _stopped) return;
+    _recovering = true;
+    try {
+      while (true) {
+        try {
+          final view = await ask();
+          if (_stopped) return;
+          onView(view);
+          break;
+        } catch (error) {
+          if (_stopped) return;
+          if (isGone(error)) {
+            _stopped = true;
+            onGone();
+            return;
+          }
+        }
+        await Future<void>.delayed(_nextWait());
+        if (_stopped) return;
+      }
+      await Future<void>.delayed(_nextWait());
+      if (!_stopped) relisten();
+    } finally {
+      _recovering = false;
+    }
+  }
+
+  /// The listener is delivering again, so a later failure starts over with
+  /// the short waits.
+  void recovered() => _failures = 0;
+
+  void stop() => _stopped = true;
+
+  Duration _nextWait() => waits[math.min(_failures++, waits.length - 1)];
 }

@@ -6,6 +6,7 @@ import '../models/own_spot.dart';
 import '../models/user.dart';
 import '../services/active_room_store.dart';
 import '../services/room_backend.dart';
+import '../services/room_backstop.dart' show RoomUnavailable;
 import '../services/search_defaults.dart';
 import '../services/site_links.dart';
 import 'account_action_screen.dart';
@@ -157,6 +158,10 @@ class HomeScreenState extends State<HomeScreen>
     if (mounted) setState(() => _activeRoom = room);
   }
 
+  /// Shown when a room in progress can't be reached yet.
+  static const roomUnreachable =
+      "Couldn't reach your room. Check your connection and try again.";
+
   /// Takes someone back into the room they were in before the app closed.
   Future<void> _returnToRoom() async {
     final scope = RoomBackendScope.of(context);
@@ -171,7 +176,7 @@ class HomeScreenState extends State<HomeScreen>
           .timeout(const Duration(seconds: 15));
       if (!mounted) return;
       if (room.status == 'closed' && room.restaurants.isEmpty) {
-        throw StateError('Room closed');
+        throw const RoomUnavailable();
       }
       await Navigator.push(
         context,
@@ -192,11 +197,15 @@ class HomeScreenState extends State<HomeScreen>
                       ),
         ),
       );
-    } catch (_) {
+    } on RoomUnavailable {
       await scope.activeRooms?.forget();
       messenger.showSnackBar(
         const SnackBar(content: Text('That room is no longer available.')),
       );
+    } catch (_) {
+      // Slow or offline isn't the same as gone: keep the room so they can
+      // try again.
+      messenger.showSnackBar(const SnackBar(content: Text(roomUnreachable)));
     } finally {
       if (mounted) setState(() => _isLoading = false);
       await _loadActiveRoom();

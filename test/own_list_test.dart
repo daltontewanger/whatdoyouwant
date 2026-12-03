@@ -9,6 +9,7 @@ import 'package:whatdoyouwant/models/own_spot.dart';
 import 'package:whatdoyouwant/models/user.dart';
 import 'package:whatdoyouwant/screens/faq_screen.dart';
 import 'package:whatdoyouwant/screens/home_banner.dart';
+import 'package:whatdoyouwant/screens/home_screen.dart';
 import 'package:whatdoyouwant/screens/main_shell.dart';
 import 'package:whatdoyouwant/screens/own_list_screen.dart';
 import 'package:whatdoyouwant/screens/room_screen.dart';
@@ -18,6 +19,7 @@ import 'package:whatdoyouwant/services/active_room_store.dart';
 import 'package:whatdoyouwant/services/own_list.dart';
 import 'package:whatdoyouwant/services/place_links.dart';
 import 'package:whatdoyouwant/services/room_backend.dart';
+import 'package:whatdoyouwant/services/room_backstop.dart';
 
 import 'support/fakes.dart';
 
@@ -452,6 +454,56 @@ void main() {
     expect(find.text('From your list'), findsOneWidget);
     expect(find.text('Pho Real, Taco Truck'), findsOneWidget);
     expect(find.text('Change search'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  Future<MemoryActiveRoomStore> openActiveRoom(
+    WidgetTester tester,
+    FakeRoomBackend backend,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final rooms =
+        MemoryActiveRoomStore()
+          ..room = const ActiveRoom('ROOM-ID', host: false);
+    await tester.pumpWidget(
+      RoomBackendScope(
+        backend: backend,
+        accounts: AccountService(ShellAuth()),
+        activeRooms: rooms,
+        ownList: MemoryOwnList(),
+        child: const MaterialApp(home: MainShell()),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('You have a room in progress'));
+    await tester.pump();
+    return rooms;
+  }
+
+  testWidgets('a room that is slow to answer is kept for another try', (
+    tester,
+  ) async {
+    final backend = FakeRoomBackend();
+    final rooms = await openActiveRoom(tester, backend);
+    // Nothing arrives, as after a browser restart on a slow connection.
+    await tester.pump(const Duration(seconds: 16));
+    await tester.pump();
+    expect(find.text(HomeScreenState.roomUnreachable), findsOneWidget);
+    expect(rooms.room?.id, 'ROOM-ID');
+    expect(find.text('You have a room in progress'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a room the server says is gone is let go', (tester) async {
+    final backend = FakeRoomBackend();
+    final rooms = await openActiveRoom(tester, backend);
+    backend.room.addError(const RoomUnavailable());
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('That room is no longer available.'), findsOneWidget);
+    expect(rooms.room, isNull);
     await tester.pumpWidget(const SizedBox());
   });
 
