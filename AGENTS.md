@@ -14,8 +14,8 @@ Repository files and verified console evidence describe actual state. The playbo
 
 ## Current focus
 
-- Phase: 7 (Security, privacy, operations, and quality), from 2026-11-11; Phase 5 closed the same day and Phase 6 (monetization) is skipped for now
-- Status doc: `docs/phase7-status.md`
+- Phase: 8 (Platform release preparation), from 2026-12-03; Phase 7 closed the same day and Phase 6 (monetization) is skipped for now
+- Status doc: `docs/phase8-status.md`
 - Data inventory and access matrix: `docs/security/` (update when stored data or access changes)
 - Update this section when the phase changes.
 
