@@ -70,12 +70,16 @@ if (actualCli !== expectedCli) throw new Error(`Expected Firebase CLI ${expected
 const targets = only ? TARGETS[only] : `${TARGETS.site},${TARGETS.backend}`;
 
 // What this run sends, hashed before it goes; the workflow keeps the file with the run.
+// Local changes count only where they reach the deploy, not in other platforms' files.
+const BUILT_FROM = ['rooms', 'site', 'lib', 'web', 'assets', 'scripts', 'pubspec.yaml', 'pubspec.lock',
+  'firebase.production.json'];
 const git = gitArgs => spawnSync('git', gitArgs, { cwd: root, encoding: 'utf8' }).stdout.trim();
 const hashes = join(root, 'build/release/hashes.txt');
 mkdirSync(dirname(hashes), { recursive: true });
 writeFileSync(hashes, manifest(root, releaseParts({ site: deploysSite, functions: deploysBackend }), [
   `${dryRun ? 'Dry run' : 'Deploy'} to ${PRODUCTION}: ${targets}`,
-  `Commit ${git(['rev-parse', 'HEAD'])}${git(['status', '--porcelain', '--untracked-files=no']) ? ' with local changes' : ''}`,
+  `Commit ${git(['rev-parse', 'HEAD'])}${git(['status', '--porcelain', '--untracked-files=no', '--', ...BUILT_FROM])
+    ? ' with local changes' : ''}`,
   `Firebase CLI ${actualCli}, ${new Date().toISOString()}`,
 ]));
 console.log(`\nRelease hashes written to ${relative(root, hashes)}.`);
