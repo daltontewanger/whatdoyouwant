@@ -115,30 +115,19 @@ test('the hosting build names the engine folder after its version', () => {
   assert.match(script, /canvasKitBaseUrl: "\$\{engineFolder\}\/"/);
 });
 
-test('the hero friends are three different people on every load', () => {
+test("the hero chat has one line per screen on each side, and every image it uses exists", () => {
   const html = read('index.html');
-  assert.match(html, /data-wdyw-scene="duo"/);
-  assert.match(html, /data-wdyw-scene="solo"/);
-  assert.match(html, /<script src="\/avatars.js" defer><\/script>/);
-
-  const avatars = require('../site/avatars.js');
-  const fakeElement = scene => ({ scene, getAttribute: name => (name === 'data-wdyw-scene' ? scene : null) });
-  // mountAll only runs where a document exists.
-  global.document = {};
-  try {
-    const seen = new Set();
-    for (let seed = 1; seed <= 200; seed++) {
-      const els = [fakeElement('duo'), fakeElement('solo')];
-      avatars.mountAll({ querySelectorAll: () => els }, { seed });
-      const [duo, solo] = els.map(el => /aria-label="([^"]+)"/.exec(el.innerHTML)[1]);
-      const [, a, b] = /^(\w+) and (\w+) /.exec(duo);
-      const [, c] = /^(\w+) /.exec(solo);
-      assert.equal(new Set([a, b, c]).size, 3, `seed ${seed}: ${duo} / ${solo}`);
-      seen.add(`${a}+${b}`);
-    }
-    assert.ok(seen.size > 40, `only ${seen.size} different pairs`);
-  } finally {
-    delete global.document;
+  const screens = [...html.matchAll(/data-shot="([a-z-]+)" aria-pressed/g)].length;
+  for (const side of ['left', 'right']) {
+    const list = new RegExp(`<ol class="chat chat-${side}"[^>]*>([\\s\\S]*?)</ol>`).exec(html);
+    assert.ok(list, side);
+    const steps = [...list[1].matchAll(/<li class="msg" data-step="(\d+)">/g)].map(([, step]) => Number(step));
+    assert.deepEqual(steps, [...Array(screens).keys()], side);
+  }
+  // Every image the stylesheet points at is still in the site.
+  const css = read('styles.css');
+  for (const [, file] of css.matchAll(/url\('([^']+)'\)/g)) {
+    assert.ok(fs.existsSync(path.join(site, file)), file);
   }
 });
 

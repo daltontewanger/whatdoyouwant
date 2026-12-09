@@ -163,38 +163,32 @@ section { position: relative; padding: 4rem 0; }
 .stores { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem; }
 .store { border: 1px solid var(--line); background: #fff; border-radius: 10px; padding: 0.3rem 0.85rem; font-size: 0.9rem; color: var(--ink-soft); }
 
-/* The phone shows the app's real screens, flanked by illustrated friends on
-   their phones and speech-bubble stickers. */
-.stage { position: relative; height: 560px; max-width: 880px; margin: 2.5rem auto 0; perspective: 1200px; }
-/* On wide screens each group sits beside the phone; the bubbles hang off the
-   group so they always point at the person speaking. */
-.cast { display: contents; }
-.cast-group { position: absolute; }
-.pair-group { left: -20px; top: 80px; width: 250px; }
-.solo-group { right: 0; top: 230px; width: 230px; }
-.friends {
-  position: relative; display: block; width: 100%; aspect-ratio: 4 / 3; overflow: hidden;
-  border: 4px solid #fff; border-radius: 26px; background: #dcede3;
-  box-shadow: 0 18px 30px -18px rgba(31, 42, 36, 0.45);
+/* The phone shows the app's real screens between two friends' group chat.
+   Each line belongs to one screen and shows up when the phone reaches it. */
+.stage {
+  position: relative; display: flex; justify-content: center; align-items: center; gap: 2rem;
+  max-width: 1100px; margin: 2.5rem auto 0; perspective: 1200px;
 }
-.friends svg { display: block; width: 100%; height: 100%; }
-
-.sticker {
-  position: absolute; z-index: 2; font-weight: 800; font-size: 1rem; padding: 0.35rem 0.9rem;
-  border-radius: 18px 18px 18px 5px; animation: bob 3.2s ease-in-out infinite; white-space: nowrap;
+.chat {
+  flex: 1 1 0; min-width: 0; margin: 0; padding: 0; list-style: none;
+  display: flex; flex-direction: column; gap: 0.9rem; text-align: left;
 }
-/* Brunch comes from above the couple's left friend, the sushi complaint from
-   under the right one (its tail pointing up at them), and tacos from above
-   the solo friend. */
-.s1 { left: 6%; bottom: calc(100% + 16px); background: var(--yellow); color: #5a4300; }
-.s3 {
-  right: 4%; top: calc(100% + 24px); background: var(--coral); color: #6a2a17;
-  border-radius: 18px 5px 18px 18px; animation-delay: 1.6s;
+.chat-left { align-items: flex-end; }
+.chat-right { align-items: flex-start; }
+.msg { display: flex; align-items: flex-end; gap: 0.5rem; max-width: 100%; transition: opacity 0.35s, transform 0.35s; }
+.said { font-weight: 700; font-size: 1.1rem; line-height: 1.3; padding: 0.45rem 1rem; }
+.chat-left .said { background: var(--yellow); color: #5a4300; border-radius: 20px 20px 6px 20px; }
+.chat-right .said { background: var(--blue); color: #0c3a5c; border-radius: 20px 20px 20px 6px; }
+.who {
+  flex: none; width: 32px; height: 32px; border-radius: 50%; color: #fff;
+  display: grid; place-items: center; font-weight: 800; font-size: 0.95rem;
 }
-.s2 {
-  right: 46%; bottom: calc(100% + 40px); background: var(--blue); color: #0c3a5c;
-  border-radius: 18px 18px 5px 18px; animation-delay: 0.8s;
-}
+.chat-left .who { background: #8a5a00; }
+.chat-right .who { background: #1d5f8f; }
+.msg .vote-word { align-self: center; }
+/* Lines wait for their screen; the friend on the right answers a beat later. */
+.chat-live .msg:not(.shown) { opacity: 0; transform: translateY(10px) scale(0.95); }
+.chat-live .chat-right .msg.shown { transition-delay: 1.2s; }
 
 .phone {
   --rx: 0deg; --ry: 0deg;
@@ -286,8 +280,13 @@ section { position: relative; padding: 4rem 0; }
 .faces .g { background: var(--green); color: #173404; }
 
 /* Voting and results, drawn like the app's own screens. */
-.bubble-icon.yes { background-image: url('media/bubble-yes.svg'); }
-.bubble-icon.no { background-image: url('media/bubble-no.svg'); }
+.vote-word {
+  --w: 46px; flex: none; display: inline-grid; place-items: center; width: var(--w); height: calc(var(--w) * 0.72);
+  border-radius: 30% 30% 30% 10% / 42% 42% 42% 14%; font-weight: 800; font-size: calc(var(--w) * 0.36); line-height: 1;
+}
+.vote-word.tail-right { border-radius: 30% 30% 10% 30% / 42% 42% 14% 42%; }
+.vote-word.yes { background: #c2eddd; color: #085041; box-shadow: 0 3px 0 #5dcaa5; }
+.vote-word.no { background: #fad6c8; color: #712b13; box-shadow: 0 3px 0 #f0997b; }
 .bubble-icon.never { background-image: url('media/bubble-never.svg'); }
 .bubble-icon.favorite { background-image: url('media/bubble-favorite.svg'); }
 .deck, .swipe-card {
@@ -306,7 +305,6 @@ section { position: relative; padding: 4rem 0; }
 .mark.fav { right: 10px; color: #8e2f55; }
 .mark .bubble-icon { --s: 20px; }
 .votes { position: absolute; left: 26px; right: 26px; top: 214px; display: flex; align-items: center; gap: 10px; }
-.votes .bubble-icon { --s: 46px; flex-shrink: 0; }
 .timer { flex: 1; text-align: center; }
 .timer b { display: block; color: #e08600; font-size: 1.6rem; line-height: 1; font-weight: 600; }
 .timer i {
@@ -451,14 +449,14 @@ section { position: relative; padding: 4rem 0; }
   83%, 95% { transform: none; opacity: 0; }
   100% { transform: none; opacity: 1; }
 }
+@keyframes msg-in { from { opacity: 0; transform: translateY(10px) scale(0.95); } }
 @keyframes pop-yes { 0%, 18%, 40%, 100% { transform: none; } 26% { transform: scale(1.2); } }
 @keyframes pop-no { 0%, 68%, 90%, 100% { transform: none; } 76% { transform: scale(1.2); } }
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  .float, .sticker, .scene.on .swipe-card, .scene.on .votes .bubble-icon { animation: none; }
-  .phone, .shot, .demo-dots button::before, .scene, .scene.on, .step-card, .tile, .tile-more, .tile-more > *, .tiles { transition: none !important; }
-  .friends * { animation: none !important; }
+  .float, .chat-live .msg.now, .scene.on .swipe-card, .scene.on .votes .vote-word { animation: none; }
+  .phone, .shot, .msg, .demo-dots button::before, .scene, .scene.on, .step-card, .tile, .tile-more, .tile-more > *, .tiles { transition: none !important; }
   .tile:hover { transform: none; }
 }
 
@@ -467,8 +465,8 @@ section { position: relative; padding: 4rem 0; }
   .story-grid { grid-template-columns: 260px minmax(0, 1fr); gap: 1.5rem; }
   .scene-frame { width: 260px; height: 260px; }
   .scene, .scene.on { scale: 0.866; }
-  .pair-group { left: 0; width: 210px; }
-  .solo-group { width: 190px; }
+  .stage { gap: 1.25rem; }
+  .said { font-size: 1rem; padding: 0.4rem 0.85rem; }
 }
 
 /* Phones */
@@ -482,17 +480,16 @@ section { position: relative; padding: 4rem 0; }
   .hero h1 { line-height: 1.25; }
   .lede { font-size: 1.1rem; }
   .hero-actions .btn-solid, .hero-actions .btn-outline-green { flex: 1 1 100%; }
-  .stage { height: 440px; margin-top: 1.75rem; }
-  .phone { width: 196px; padding: 8px; border-radius: 38px; }
+  /* The chat moves under the phone and shows the current screen's exchange,
+     in a fixed space so the page doesn't jump as it changes. */
+  .stage { flex-direction: column; align-items: stretch; gap: 0.6rem; margin-top: 1.75rem; }
+  .phone { order: -1; flex: none; width: 196px; padding: 8px; border-radius: 38px; margin-bottom: 0.6rem; }
   .screen { height: 392px; border-radius: 31px; }
-  /* Each friend sits centred in the space between the phone and the screen edge. */
-  .pair-group { left: max(-1rem, calc((100% - 196px) / 4 - 75px)); top: 56px; width: min(150px, calc((100% - 196px) / 2 + 1rem - 12px)); }
-  .solo-group { right: max(-1rem, calc((100% - 196px) / 4 - 62px)); top: 236px; width: 124px; }
-  .friends { border-width: 3px; border-radius: 18px; }
-  .sticker { font-size: 0.8rem; padding: 0.3rem 0.7rem; }
-  .s1 { left: 0; bottom: calc(100% + 8px); }
-  .s3 { right: 0; top: calc(100% + 20px); }
-  .s2 { right: 30%; bottom: calc(100% + 10px); }
+  .chat { flex: none; gap: 0; max-width: 26rem; width: 100%; margin-inline: auto; min-height: 2.6rem; }
+  .chat-live .msg:not(.now) { display: none; }
+  .chat-live .msg.now { animation: msg-in 0.35s both; }
+  .chat-live .chat-right .msg.now { animation-delay: 1.2s; }
+  .said { font-size: 0.95rem; }
   .topbar nav > a.nav-optional { display: none; }
   .brand { font-size: 1.05rem; letter-spacing: 0.5px; }
   .brand img { width: 40px; height: 40px; margin-block: 0; }
@@ -521,22 +518,6 @@ section { position: relative; padding: 4rem 0; }
   .tile-more-head h3 { font-size: 1.4rem; }
   .closing-card { padding: 1.5rem; }
   .closing-card .btn { flex: 1 1 100%; }
-}
-
-/* Narrow phones: the phone keeps its size and the friends stack beside it,
-   scaled to the room that's left. The sushi bubble steps out so the other
-   two and the friends fit cleanly. */
-@media (max-width: 520px) {
-  .stage { display: flex; justify-content: center; align-items: center; gap: 10px; height: auto; }
-  .phone { order: -1; flex: none; margin: 0; }
-  /* The friends spread down the phone's height, each leaving room above for its bubble. */
-  .cast { display: flex; flex-direction: column; justify-content: space-evenly; align-self: stretch; flex: 1 1 0; max-width: 200px; min-width: 0; }
-  .cast-group { margin-top: 34px; }
-  .cast-group { position: relative; inset: auto; width: 100%; }
-  .s3 { display: none; }
-  .sticker { font-size: 0.75rem; padding: 0.25rem 0.6rem; }
-  .s1 { left: 0; bottom: calc(100% + 6px); }
-  .s2 { right: 35%; bottom: calc(100% + 6px); }
 }
 
 .visually-hidden {

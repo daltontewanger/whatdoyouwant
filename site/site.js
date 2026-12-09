@@ -228,18 +228,27 @@ function warmUpApp() {
 
 // ---- Hero: the phone steps through real app screens. The dots jump to a
 // screen, a sideways swipe or drag on the phone steps back and forward, and
-// the button pauses; with reduced motion it only moves when asked.
+// the button pauses; with reduced motion it only moves when asked. The group
+// chat beside it keeps up: each screen brings in its own lines.
 function playScreens() {
   const shots = [...document.querySelectorAll('#hero-phone .shot')];
   const dots = [...document.querySelectorAll('.demo-dots button')];
   const pause = document.querySelector('.demo-pause');
   if (!shots.length || !dots.length || !pause) return;
+  const lines = [...document.querySelectorAll('.stage .msg')];
+  // Without this script every line shows at once, so the chat still reads.
+  document.querySelector('.stage')?.classList.add('chat-live');
   let current = 0;
   let timer = null;
   const show = index => {
     current = (index + shots.length) % shots.length;
     shots.forEach((shot, i) => shot.classList.toggle('on', i === current));
     dots.forEach((dot, i) => dot.setAttribute('aria-pressed', String(i === current)));
+    for (const line of lines) {
+      const step = Number(line.dataset.step);
+      line.classList.toggle('shown', step <= current);
+      line.classList.toggle('now', step === current);
+    }
   };
   const stop = () => {
     clearInterval(timer);
@@ -281,6 +290,7 @@ function playScreens() {
   // A touch that turns into a page scroll is cancelled by the browser.
   screen.addEventListener('pointercancel', () => { from = null; });
   screen.addEventListener('dragstart', event => event.preventDefault());
+  show(0);
   setPaused(reduceMotion);
 }
 
