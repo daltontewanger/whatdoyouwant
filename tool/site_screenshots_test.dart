@@ -177,7 +177,9 @@ void main() {
     note.remove();
     await tester.pump();
 
-    final yes = {0, 2, 3, 6};
+    // The default deck's two brunch places, so the group lands on brunch
+    // the way the site's hero chat tells it.
+    final yes = {1, 2};
     for (var i = 0; find.byType(ResultsScreen).evaluate().isEmpty; i++) {
       await tester.tap(
         find.byTooltip(yes.contains(i) ? 'Vote Yes' : 'Vote No'),
